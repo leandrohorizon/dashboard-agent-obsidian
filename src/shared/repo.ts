@@ -1,3 +1,5 @@
+import { normalizeProjectName } from './paths';
+
 const URL_PREFIXES = ['git+', 'ssh://', 'https://', 'http://', 'git://', 'git@'];
 
 export function normalizeRepo(raw: unknown): string | null {
@@ -26,6 +28,22 @@ export function repoLeaf(raw: string | null): string | null {
 export function isSentinelRepo(raw: string): boolean {
   if (raw.trim() === '') return false;
   return normalizeRepo(raw) === null;
+}
+
+export function pickByRepo<T>(
+  repo: string,
+  items: T[],
+  slugOf: (item: T) => string | null,
+  nameOf: (item: T) => string,
+): T | null {
+  const byRepo = items.filter((item) => slugOf(item) === repo);
+  if (byRepo.length <= 1) return byRepo[0] ?? null;
+
+  const leaf = repoLeaf(repo);
+  if (leaf === null) return null;
+  const name = normalizeProjectName(leaf);
+  const byName = byRepo.filter((item) => nameOf(item) === name);
+  return byName.length === 1 ? byName[0] : null;
 }
 
 function removePrefix(text: string, prefix: string): string {

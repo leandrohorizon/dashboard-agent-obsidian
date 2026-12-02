@@ -6,7 +6,7 @@ import { validateCard } from '../src/shared/validation';
 import { DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
-import { isSentinelRepo, normalizeRepo, repoLeaf } from '../src/shared/repo';
+import { isSentinelRepo, normalizeRepo, pickByRepo, repoLeaf } from '../src/shared/repo';
 import { normalizeFeature } from '../src/shared/features';
 import { substitutePlaceholders, unknownPlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
 import {
@@ -192,6 +192,27 @@ check('repo sentinela é detectado', isSentinelRepo('Local (sem remote configura
 check('repo vazio não é sentinela', !isSentinelRepo('  '));
 check('repo válido não é sentinela', !isSentinelRepo('git@github.com:o/r.git'));
 equal('folha do repo no formato host/owner/repo', repoLeaf('github.com/leandrohorizon/third-hand'), 'third-hand');
+
+const ownedProjects = [
+  { name: 'third_arm', slug: 'github.com/leandrohorizon/third-hand' },
+  { name: 'agent_obsidian', slug: 'github.com/leandrohorizon/agent_obsidian' },
+  { name: 'agent_obsidian_copia', slug: 'github.com/leandrohorizon/agent_obsidian' },
+  { name: 'outro', slug: null },
+];
+const pickOwner = (repo: string): string | null =>
+  pickByRepo(repo, ownedProjects, (project) => project.slug, (project) => project.name)?.name ?? null;
+equal(
+  'card com repo ssh casa com projeto indexado a partir de https',
+  pickOwner(normalizeRepo('git@github.com:LeandroHorizon/third-hand.git') ?? ''),
+  'third_arm',
+);
+equal('clones do mesmo repo desempatam pelo nome da pasta', pickOwner('github.com/leandrohorizon/agent_obsidian'), 'agent_obsidian');
+equal('card com repo sem match não resolve por nome de pasta', pickOwner('github.com/outra-org/outro'), null);
+equal(
+  'clones sem pasta com o nome do repo ficam indeterminados',
+  pickByRepo('github.com/o/r', [{ name: 'a', slug: 'github.com/o/r' }, { name: 'b', slug: 'github.com/o/r' }], (item) => item.slug, (item) => item.name),
+  null,
+);
 
 equal('feature válida', normalizeFeature('dashboard-obsidian'), { value: 'dashboard-obsidian', invalid: false });
 equal('feature lista usa o primeiro', normalizeFeature(['um-dois', 'tres']), { value: 'um-dois', invalid: false });

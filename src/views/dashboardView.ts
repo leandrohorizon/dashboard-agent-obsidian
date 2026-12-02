@@ -35,7 +35,7 @@ import {
 import { discoverProjects, type FsProbe, type ProjectEntry, type RegistryResult } from '../projects/registry';
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
-import { repoLeaf } from '../shared/repo';
+import { pickByRepo } from '../shared/repo';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
 import {
   activateCurrentCard,
@@ -886,37 +886,23 @@ export class DashboardView extends ItemView {
   }
 
   private projectForCard(card: BoardCard): ProjectStatus | null {
-    const byRepo =
-      card.repo === null
-        ? []
-        : this.projectStatuses.filter(
-            (status) => this.projectRemotes.get(status.entry.key) === card.repo,
-          );
-    const candidates = byRepo.length > 0 ? byRepo : this.projectStatuses;
-
-    const leaf = repoLeaf(card.repo);
-    if (leaf !== null) {
-      const name = normalizeProjectName(leaf);
-      const byName = candidates.filter((status) => status.entry.name === name);
-      if (byName.length === 1) return byName[0];
-      if (byName.length > 1) return null;
-    }
-
-    return candidates.length === 1 ? candidates[0] : null;
+    if (card.repo === null) return null;
+    return pickByRepo(
+      card.repo,
+      this.projectStatuses,
+      (status) => this.projectRemotes.get(status.entry.key) ?? null,
+      (status) => status.entry.name,
+    );
   }
 
   private fallbackFor(card: BoardCard): ProjectCandidate | null {
     if (card.repo === null) return null;
-
-    const byRepo = this.projectCandidates.filter((candidate) => candidate.slug === card.repo);
-    if (byRepo.length === 1) return byRepo[0];
-    if (byRepo.length === 0) return null;
-
-    const leaf = repoLeaf(card.repo);
-    if (leaf === null) return null;
-    const name = normalizeProjectName(leaf);
-    const byName = byRepo.filter((candidate) => candidate.name === name);
-    return byName.length === 1 ? byName[0] : null;
+    return pickByRepo(
+      card.repo,
+      this.projectCandidates,
+      (candidate) => candidate.slug,
+      (candidate) => candidate.name,
+    );
   }
 
   private buildProjectCandidates(): ProjectCandidate[] {
