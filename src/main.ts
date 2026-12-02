@@ -57,6 +57,7 @@ export default class AgentDashboardPlugin extends Plugin implements SettingsHost
       excludedPaths: Array.isArray(stored.excludedPaths)
         ? stored.excludedPaths.filter((entry) => typeof entry === 'string')
         : [],
+      defaultOwner: typeof stored.defaultOwner === 'string' ? stored.defaultOwner.trim() : '',
       actionsJson:
         typeof stored.actionsJson === 'string' ? stored.actionsJson : DEFAULT_SETTINGS.actionsJson,
     };

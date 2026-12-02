@@ -27,12 +27,13 @@ export interface CardTemplateValues {
   status: string;
   feature: string;
   created: string;
+  owner: string;
 }
 
 const INVALID_NAME_CHARS = /[\\/:*?"<>|]/g;
 const CONTROL_CHARS = /[\u0000-\u001f]/g;
 const FRONTMATTER_BLOCK = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?/;
-const VALUE_KEYS = ['repo', 'branch', 'feature', 'created'] as const;
+const VALUE_KEYS = ['repo', 'branch', 'feature', 'created', 'owner'] as const;
 const STATUS_LIST_ITEM = /^\s+-\s/;
 
 export function templatePathForWorkType(workType: WorkType): string {

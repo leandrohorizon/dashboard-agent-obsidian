@@ -615,6 +615,7 @@ const filled = fillCardTemplate(templateText, {
   status: 'In Progress',
   feature: 'dashboard-obsidian',
   created: '2026-10-30',
+  owner: 'leandrohorizon',
 });
 const filledFrontmatter = /^---\n([\s\S]*?)\n---/.exec(filled)?.[1] ?? '';
 const filledKeys = filledFrontmatter
@@ -630,6 +631,16 @@ check('work_type vem do template', filledFrontmatter.includes('work_type: implem
 check('depends_on do template preservado', filledFrontmatter.includes('depends_on:'));
 check('dependents do template preservado', filledFrontmatter.includes('dependents:'));
 check('nenhuma chave criada no frontmatter', !filledFrontmatter.includes('pr_url'));
+check('template sem owner: não ganha a chave', !filledFrontmatter.includes('owner'));
+const filledWithOwner = fillCardTemplate(templateText.replace('completed:', 'completed:\nowner:'), {
+  repo: '',
+  branch: '',
+  status: 'Not Started',
+  feature: '',
+  created: '2026-10-30',
+  owner: 'leandrohorizon',
+});
+check('template com owner: recebe o owner padrão', filledWithOwner.includes('\nowner: leandrohorizon\n'));
 equal('ordem das chaves do template preservada', filledKeys, [
   'repo',
   'branch',
@@ -650,6 +661,7 @@ equal('template sem frontmatter volta intacto', fillCardTemplate('# só corpo', 
   status: 'Not Started',
   feature: '',
   created: '2026-10-30',
+  owner: '',
 }), '# só corpo');
 equal('caminho do template por tipo', templatePathForWorkType('epic'), 'templates/card/epic.md');
 equal(

@@ -25,6 +25,7 @@ export interface DashboardSettings {
   roots: string[];
   extraProjects: string[];
   excludedPaths: string[];
+  defaultOwner: string;
   actionsJson: string;
 }
 
@@ -49,6 +50,7 @@ export const DEFAULT_SETTINGS: DashboardSettings = {
   roots: [],
   extraProjects: [],
   excludedPaths: [],
+  defaultOwner: '',
   actionsJson: DEFAULT_ACTIONS_JSON,
 };
 
@@ -103,6 +105,19 @@ export class DashboardSettingTab extends PluginSettingTab {
       'Projetos fora das raízes.',
     );
     this.renderPathList(containerEl, picker, 'excludedPaths', 'Projetos ignorados', 'Pastas que ficam fora do painel.');
+
+    new Setting(containerEl)
+      .setName('Owner padrão')
+      .setDesc('Login do GitHub gravado em `owner:` nos cards criados pelo dashboard. Vazio deixa o campo vazio.')
+      .addText((text) =>
+        text
+          .setPlaceholder('seu-login')
+          .setValue(this.host.settings.defaultOwner)
+          .onChange(async (value) => {
+            this.host.settings.defaultOwner = value.trim();
+            await this.host.saveSettings();
+          }),
+      );
 
     containerEl.createEl('h3', { text: 'Ações de copiar' });
     containerEl.createEl('p', {

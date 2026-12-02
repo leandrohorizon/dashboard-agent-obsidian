@@ -1330,6 +1330,7 @@ export class DashboardView extends ItemView {
       status: STATUS_BY_STATE[state],
       feature: feature.trim(),
       created: todayIso(),
+      owner: this.host.settings.defaultOwner,
     });
 
     const created = await this.app.vault.create(targetPath, content);
