@@ -778,6 +778,12 @@ async function main() {
   check('card criado aparece no kanban', createdTile !== undefined);
   if (createdTile) {
     createdTile.click();
+    const prLink = view.contentEl.querySelector('a.aob-open-pr');
+    check('detalhe do card com PR mostra o link do PR', prLink !== null);
+    if (prLink) {
+      equal('link do PR mostra repo#número', prLink.textContent, 'repo#1');
+      equal('link do PR aponta para o pr_url do card', prLink.getAttribute('href'), 'https://github.com/org/repo/pull/1');
+    }
     const createdPrButton = [...view.contentEl.querySelectorAll('.aob-copy')].find((button) =>
       /PR/.test(button.textContent),
     );
@@ -840,6 +846,14 @@ async function main() {
     'todos restaura os cards do kanban',
     view.contentEl.querySelectorAll('.aob-card').length,
     baseTilesBeforeStates,
+  );
+
+  const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]')];
+  check(
+    'badge de projeto do card mostra só o nome do repo, com o slug no title',
+    repoBadges.length > 0 &&
+      repoBadges.every((badge) => !badge.textContent.includes('/') && badge.getAttribute('title').endsWith(`/${badge.textContent}`)),
+    JSON.stringify(repoBadges.slice(0, 3).map((badge) => [badge.textContent, badge.getAttribute('title')])),
   );
 
   const notifierButton = activateFor('Sistema de regras mais robusto');
