@@ -6,7 +6,7 @@ import { validateCard } from '../src/shared/validation';
 import { DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
-import { normalizeRepo } from '../src/shared/repo';
+import { isSentinelRepo, normalizeRepo, repoLeaf } from '../src/shared/repo';
 import { normalizeFeature } from '../src/shared/features';
 import { substitutePlaceholders, unknownPlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
 import {
@@ -157,11 +157,35 @@ check('sem divergência quando bate', !isDivergent('4.done', normalizeStatus('Do
 check('backlog nunca diverge', !isDivergent('0.backlog', normalizeStatus('Done')));
 check('status ausente não diverge', !isDivergent('2.in_progress', normalizeStatus('')));
 
-equal('repo ssh com .git', normalizeRepo('git@github.com:leandrohorizon/app.notifier_listener.git'), 'leandrohorizon/app.notifier_listener');
-equal('repo https com .git', normalizeRepo('https://github.com/leandrohorizon/agent_obsidian.git'), 'leandrohorizon/agent_obsidian');
-equal('repo ssh sem .git', normalizeRepo('git@github.com:leandrohorizon/third-hand'), 'leandrohorizon/third-hand');
+equal('repo ssh com .git', normalizeRepo('git@github.com:leandrohorizon/app.notifier_listener.git'), 'github.com/leandrohorizon/app.notifier_listener');
+equal('repo https com .git', normalizeRepo('https://github.com/leandrohorizon/agent_obsidian.git'), 'github.com/leandrohorizon/agent_obsidian');
+equal('repo ssh sem .git', normalizeRepo('git@github.com:leandrohorizon/third-hand'), 'github.com/leandrohorizon/third-hand');
 equal('repo sentinela local', normalizeRepo('Local (sem remote)'), null);
 equal('repo sentinela removido', normalizeRepo('URL de repositório removida'), null);
+equal('repo já normalizado fica igual', normalizeRepo('github.com/o/r'), 'github.com/o/r');
+
+const SLUG_PARITY_WITH_INDEX_PROJECTS: Array<[string, string | null]> = [
+  ['git@github.com:leandrohorizon/third-hand.git', 'github.com/leandrohorizon/third-hand'],
+  ['https://github.com/leandrohorizon/third-hand', 'github.com/leandrohorizon/third-hand'],
+  ['https://token@github.com/LeandroHorizon/third-hand/', 'github.com/leandrohorizon/third-hand'],
+  ['ssh://git@github.com/leandrohorizon/third-hand.git', 'github.com/leandrohorizon/third-hand'],
+  ['https://github.com/o/r.git/', 'github.com/o/r.git'],
+  ['ssh://git@github.com/o/r.git', 'github.com/o/r'],
+  ['git+ssh://git@gitlab.com/grupo/sub/r.git', 'gitlab.com/grupo/sub/r'],
+  ['http://host:8080/o/r', 'host/8080/o/r'],
+  ['git://github.com/o/r', 'github.com/o/r'],
+  ['  https://github.com/o/r  ', 'github.com/o/r'],
+  ['', null],
+  ['Local (sem remote configurado)', null],
+  ['github.com/r', null],
+];
+for (const [url, expected] of SLUG_PARITY_WITH_INDEX_PROJECTS) {
+  equal(`repo igual ao normalize_repo_slug: ${JSON.stringify(url)}`, normalizeRepo(url), expected);
+}
+check('repo sentinela é detectado', isSentinelRepo('Local (sem remote configurado)'));
+check('repo vazio não é sentinela', !isSentinelRepo('  '));
+check('repo válido não é sentinela', !isSentinelRepo('git@github.com:o/r.git'));
+equal('folha do repo no formato host/owner/repo', repoLeaf('github.com/leandrohorizon/third-hand'), 'third-hand');
 
 equal('feature válida', normalizeFeature('dashboard-obsidian'), { value: 'dashboard-obsidian', invalid: false });
 equal('feature lista usa o primeiro', normalizeFeature(['um-dois', 'tres']), { value: 'um-dois', invalid: false });
@@ -687,7 +711,7 @@ nodeFs.writeFileSync(
   ['[core]', '\trepositoryformatversion = 0', '[remote "origin"]', '\turl = git@github.com:org/app.nome_estranho.git', '\tfetch = +refs/heads/*:refs/remotes/origin/*'].join('\n'),
   'utf8',
 );
-equal('remote do projeto vira slug normalizado', readRepoSlug(projectWithGit), 'org/app.nome_estranho');
+equal('remote do projeto vira slug normalizado', readRepoSlug(projectWithGit), 'github.com/org/app.nome_estranho');
 
 const projectWithoutOrigin = nodePath.join(remotesDir, 'sem-origin');
 nodeFs.mkdirSync(nodePath.join(projectWithoutOrigin, '.git'), { recursive: true });
@@ -696,7 +720,7 @@ nodeFs.writeFileSync(
   ['[remote "upstream"]', '\turl = https://github.com/outra/repo.git'].join('\n'),
   'utf8',
 );
-equal('remote sem origin usa o primeiro', readRepoSlug(projectWithoutOrigin), 'outra/repo');
+equal('remote sem origin usa o primeiro', readRepoSlug(projectWithoutOrigin), 'github.com/outra/repo');
 
 const projectWithGitFile = nodePath.join(remotesDir, 'worktree');
 const gitDirTarget = nodePath.join(remotesDir, 'gitdir-alvo');
@@ -712,7 +736,7 @@ nodeFs.writeFileSync(
   ['[remote "origin"]', '\turl = git@github.com:org/worktree-repo.git'].join('\n'),
   'utf8',
 );
-equal('worktree usa o gitdir apontado', readRepoSlug(projectWithGitFile), 'org/worktree-repo');
+equal('worktree usa o gitdir apontado', readRepoSlug(projectWithGitFile), 'github.com/org/worktree-repo');
 
 equal(
   'projeto sem .git não tem remote',
