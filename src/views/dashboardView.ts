@@ -33,6 +33,7 @@ import {
   type BoardScan,
 } from '../board/index';
 import { discoverProjects, type FsProbe, type ProjectEntry, type RegistryResult } from '../projects/registry';
+import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectIndex } from '../projects/projectIndex';
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
 import { pickByRepo } from '../shared/repo';
@@ -114,6 +115,7 @@ export class DashboardView extends ItemView {
   private readonly host: SettingsHost;
   private scan: BoardScan | null = null;
   private registry: RegistryResult | null = null;
+  private projectIndex: ProjectIndex | null = null;
   private projectStatuses: ProjectStatus[] = [];
   private projectRemotes = new Map<string, string | null>();
   private projectCandidates: ProjectCandidate[] = [];
@@ -195,23 +197,19 @@ export class DashboardView extends ItemView {
 
     try {
       this.scan = await scanBoard(this.app);
-      this.registry = discoverProjects(
-        {
-          roots: this.host.settings.roots,
-          extraProjects: this.host.settings.extraProjects,
-          excludedPaths: this.host.settings.excludedPaths,
-        },
-        {
-          homeDir: process.env.USERPROFILE ?? os.homedir(),
-          probe: probePath,
-          listDirectories: listDirectories,
-        },
-      );
-      this.projectStatuses = this.registry.projects.map((entry) => this.inspectProject(entry));
+      this.projectIndex = readProjectIndex(projectIndexPath(this.vaultBasePath), {
+        readFile: (path) => fs.readFileSync(path, 'utf8'),
+        probe: probePath,
+      });
+      this.registry = this.discoverRegistry(this.projectIndex);
+      this.projectStatuses = withStateFirst(this.registry.projects.map((entry) => this.inspectProject(entry)));
       this.projectRemotes = new Map(
-        this.projectStatuses.map((status) => [status.entry.key, readRepoSlug(status.entry.path)]),
+        this.projectStatuses.map((status) => [
+          status.entry.key,
+          status.entry.repo !== undefined ? status.entry.repo : readRepoSlug(status.entry.path),
+        ]),
       );
-      this.projectCandidates = this.buildProjectCandidates();
+      this.projectCandidates = this.projectIndex === null ? this.buildProjectCandidates() : [];
       this.activeCardPaths = this.collectActiveCardPaths();
       this.lastScanAt = new Date();
 
@@ -224,6 +222,20 @@ export class DashboardView extends ItemView {
       this.loading = false;
       this.render();
     }
+  }
+
+  private discoverRegistry(index: ProjectIndex | null): RegistryResult {
+    const input = {
+      roots: this.host.settings.roots,
+      extraProjects: this.host.settings.extraProjects,
+      excludedPaths: this.host.settings.excludedPaths,
+    };
+    const deps = {
+      homeDir: process.env.USERPROFILE ?? os.homedir(),
+      probe: probePath,
+      listDirectories: listDirectories,
+    };
+    return index === null ? discoverProjects(input, deps) : registryFromIndex(index, input, deps);
   }
 
   private inspectProject(entry: ProjectEntry): ProjectStatus {
@@ -854,6 +866,9 @@ export class DashboardView extends ItemView {
     }
 
     const status = this.projectForCard(card);
+    if (status !== null && status.verdict === 'missing') {
+      return this.bootstrapActivation(card, { path: status.entry.path, name: status.entry.name, slug: card.repo });
+    }
     if (status !== null) {
       if (status.snapshot === null) return { target: null, blocker: 'projeto sem `.agent_obsidian`' };
       if (status.verdict === 'blocked') return { target: null, blocker: status.message };
@@ -868,14 +883,14 @@ export class DashboardView extends ItemView {
     }
 
     const candidate = this.fallbackFor(card);
-    if (candidate === null) {
-      return {
-        target: null,
-        blocker:
-          'nenhum projeto registrado nem pasta sob as raízes tem este repositório: confira o `repo:` do card e as raízes nas settings',
-      };
-    }
+    if (candidate === null) return { target: null, blocker: this.unknownRepoBlocker() };
+    return this.bootstrapActivation(card, candidate);
+  }
 
+  private bootstrapActivation(
+    card: BoardCard,
+    candidate: ProjectCandidate,
+  ): { target: ActivationTarget | null; blocker: string | null } {
     const problem = checkCardTarget(
       nodePath.resolve(this.absoluteVaultPath(card.path)),
       this.vaultBasePath,
@@ -883,6 +898,13 @@ export class DashboardView extends ItemView {
     if (problem !== null) return { target: null, blocker: problem };
 
     return { target: { kind: 'bootstrap', candidate }, blocker: null };
+  }
+
+  private unknownRepoBlocker(): string {
+    if (this.projectIndex !== null) {
+      return 'nenhum projeto do índice tem este repositório: confira o `repo:` do card ou reindexe com `index_projects.py` se o projeto foi clonado depois da última indexação';
+    }
+    return 'nenhum projeto registrado nem pasta sob as raízes tem este repositório: confira o `repo:` do card e as raízes nas settings';
   }
 
   private projectForCard(card: BoardCard): ProjectStatus | null {
@@ -1044,10 +1066,14 @@ export class DashboardView extends ItemView {
     if (this.registry === null) return;
 
     const toolbar = parent.createDiv({ cls: 'aob-filters' });
-    toolbar.createSpan({
-      cls: 'aob-field-label',
-      text: `${this.projectStatuses.length} projeto(s) · raízes: ${this.host.settings.roots.length}`,
-    });
+    toolbar.createSpan({ cls: 'aob-field-label', text: this.projectsSummary() });
+
+    if (this.projectIndex !== null && this.projectIndex.discarded > 0) {
+      parent.createDiv({
+        cls: 'aob-hint',
+        text: `${this.projectIndex.discarded} entrada(s) do índice descartada(s): forma inválida ou pasta que não existe mais. Reindexe com \`index_projects.py\`.`,
+      });
+    }
 
     if (this.registry.errors.length > 0) {
       const errors = parent.createDiv({ cls: 'aob-error-block' });
@@ -1081,6 +1107,15 @@ export class DashboardView extends ItemView {
     for (const status of this.projectStatuses) this.renderProjectRow(body, status);
   }
 
+  private projectsSummary(): string {
+    const withoutState = this.projectStatuses.filter((status) => status.verdict === 'missing').length;
+    const source =
+      this.projectIndex === null
+        ? `raízes: ${this.host.settings.roots.length}`
+        : `fonte: índice de projetos · sem state: ${withoutState}`;
+    return `${this.projectStatuses.length} projeto(s) · ${source}`;
+  }
+
   private renderProjectRow(body: HTMLElement, status: ProjectStatus): void {
     const row = body.createEl('tr');
 
@@ -1091,7 +1126,7 @@ export class DashboardView extends ItemView {
     const stateCell = row.createEl('td');
     stateCell.createSpan({
       cls: `aob-badge is-${status.verdict === 'ok' ? 'done' : 'warning'}`,
-      text: status.version === null ? status.verdict : `v${status.version}`,
+      text: stateBadgeText(status),
     });
     stateCell.createDiv({ cls: 'aob-hint', text: status.message });
 
@@ -1282,6 +1317,17 @@ function listDirectories(target: string): string[] {
     .readdirSync(target, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
+}
+
+function stateBadgeText(status: ProjectStatus): string {
+  if (status.verdict === 'missing') return 'sem state';
+  return status.version === null ? status.verdict : `v${status.version}`;
+}
+
+function withStateFirst(statuses: ProjectStatus[]): ProjectStatus[] {
+  const withState = statuses.filter((status) => status.verdict !== 'missing');
+  const withoutState = statuses.filter((status) => status.verdict === 'missing');
+  return [...withState, ...withoutState];
 }
 
 function blockedStatus(
