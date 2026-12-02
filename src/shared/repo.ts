@@ -25,6 +25,13 @@ export function repoLeaf(raw: string | null): string | null {
   return leaf === '' ? null : leaf;
 }
 
+const PULL_REQUEST_PATH = /\/([^/]+)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)(?:[/?#]|$)/;
+
+export function pullRequestLabel(prUrl: string): string {
+  const match = PULL_REQUEST_PATH.exec(prUrl.trim());
+  return match === null ? 'PR' : `${match[1]}#${match[2]}`;
+}
+
 export function isSentinelRepo(raw: string): boolean {
   if (raw.trim() === '') return false;
   return normalizeRepo(raw) === null;

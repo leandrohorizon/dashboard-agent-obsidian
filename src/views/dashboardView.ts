@@ -36,7 +36,7 @@ import { discoverProjects, type FsProbe, type ProjectEntry, type RegistryResult 
 import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectIndex } from '../projects/projectIndex';
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
-import { pickByRepo } from '../shared/repo';
+import { pickByRepo, pullRequestLabel } from '../shared/repo';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
 import {
   activateCurrentCard,
@@ -728,10 +728,13 @@ export class DashboardView extends ItemView {
     const open = openButtons.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
     open.addEventListener('click', () => void this.openCard(card.path));
     if (card.prUrl !== null && !card.prInvalid) {
-      const prUrl = card.prUrl;
-      const openPr = openButtons.createEl('button', { cls: 'aob-button aob-open-pr', text: 'Abrir PR' });
-      openPr.setAttribute('title', prUrl);
-      openPr.addEventListener('click', () => window.open(prUrl));
+      const openPr = openButtons.createEl('a', {
+        cls: 'aob-open-pr',
+        text: pullRequestLabel(card.prUrl),
+        href: card.prUrl,
+      });
+      openPr.setAttribute('target', '_blank');
+      openPr.setAttribute('title', card.prUrl);
     }
     parent.createEl('h4', { text: 'Dados' });
     const data = parent.createDiv({ cls: 'aob-kv' });

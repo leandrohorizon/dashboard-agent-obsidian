@@ -159,7 +159,8 @@
 .aob-aside-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 6px 12px;
 }
 
 .aob-kanban {

@@ -6,7 +6,7 @@ import { validateCard } from '../src/shared/validation';
 import { DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
-import { isSentinelRepo, normalizeRepo, pickByRepo, repoLeaf } from '../src/shared/repo';
+import { isSentinelRepo, normalizeRepo, pickByRepo, pullRequestLabel, repoLeaf } from '../src/shared/repo';
 import { normalizeFeature } from '../src/shared/features';
 import { substitutePlaceholders, unknownPlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
 import {
@@ -193,6 +193,12 @@ check('repo sentinela é detectado', isSentinelRepo('Local (sem remote configura
 check('repo vazio não é sentinela', !isSentinelRepo('  '));
 check('repo válido não é sentinela', !isSentinelRepo('git@github.com:o/r.git'));
 equal('folha do repo no formato host/owner/repo', repoLeaf('github.com/leandrohorizon/third-hand'), 'third-hand');
+equal('rótulo do PR do GitHub', pullRequestLabel('https://github.com/leandrohorizon/agent_obsidian/pull/23'), 'agent_obsidian#23');
+equal('rótulo do PR aberto na aba de arquivos', pullRequestLabel('https://github.com/o/r/pull/7/files#diff'), 'r#7');
+equal('número do PR não casa com prefixo de outro número', pullRequestLabel('https://github.com/o/r/pull/7x'), 'PR');
+equal('rótulo do PR com âncora', pullRequestLabel('https://github.com/o/r/pull/7#issuecomment-1'), 'r#7');
+equal('rótulo do MR do GitLab', pullRequestLabel('https://gitlab.com/grupo/app/-/merge_requests/12'), 'app#12');
+equal('URL sem número de PR vira rótulo genérico', pullRequestLabel('https://example.com/qualquer'), 'PR');
 
 const ownedProjects = [
   { name: 'third_arm', slug: 'github.com/leandrohorizon/third-hand' },
