@@ -15,6 +15,7 @@ import {
   serializeAgentState,
 } from '../src/shared/state';
 import {
+  addUniquePath,
   depthBelow,
   expandHome,
   isPathInside,
@@ -828,6 +829,16 @@ equal(
 );
 
 nodeFs.rmSync(remotesDir, { recursive: true, force: true });
+
+const settingsHome = nodePath.resolve('/home/user');
+const workspaceRoot = nodePath.join(settingsHome, 'workspace');
+equal('adiciona pasta nova à lista', addUniquePath([], `  ${workspaceRoot}  `, settingsHome), [workspaceRoot]);
+equal('ignora pasta repetida', addUniquePath([workspaceRoot], nodePath.join(workspaceRoot, '.'), settingsHome), null);
+equal('ignora pasta repetida escrita com ~', addUniquePath(['~/workspace'], workspaceRoot, settingsHome), null);
+equal('ignora caminho vazio', addUniquePath([workspaceRoot], '   ', settingsHome), null);
+if (process.platform === 'win32') {
+  equal('ignora pasta repetida com caixa diferente no Windows', addUniquePath(['C:\\Dev'], 'c:\\dev', settingsHome), null);
+}
 
 const total = passed + failures.length;
 if (failures.length > 0) {
