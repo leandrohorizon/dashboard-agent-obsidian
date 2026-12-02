@@ -36,7 +36,7 @@ import { discoverProjects, type FsProbe, type ProjectEntry, type RegistryResult 
 import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectIndex } from '../projects/projectIndex';
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
-import { pickByRepo, pullRequestLabel } from '../shared/repo';
+import { pickByRepo, pullRequestLabel, repoLeaf } from '../shared/repo';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
 import {
   activateCurrentCard,
@@ -383,10 +383,7 @@ export class DashboardView extends ItemView {
     this.renderSelect(bar, 'Projeto', [
       { value: '', label: 'todos' },
       { value: '__none__', label: 'sem projeto' },
-      ...uniqueValues(this.scan.cards.map((card) => card.repo)).map((value) => ({
-        value,
-        label: value,
-      })),
+      ...projectFilterOptions(uniqueValues(this.scan.cards.map((card) => card.repo))),
     ], this.filterProject, (value) => {
       this.filterProject = value;
       this.render();
@@ -638,7 +635,9 @@ export class DashboardView extends ItemView {
   }
 
   private renderBadges(parent: HTMLElement, card: BoardCard): void {
-    if (card.repo !== null) parent.createSpan({ cls: 'aob-badge', text: card.repo });
+    if (card.repo !== null) {
+      parent.createSpan({ cls: 'aob-badge', text: repoLeaf(card.repo) ?? card.repo, attr: { title: card.repo } });
+    }
     if (card.feature !== null) parent.createSpan({ cls: 'aob-badge', text: card.feature });
     if (isDivergent(card.state, card.status)) {
       parent.createSpan({ cls: 'aob-badge is-warning', text: `status ${card.status.value}` });
@@ -665,7 +664,10 @@ export class DashboardView extends ItemView {
       if (card.path === this.selectedPath) row.addClass('is-selected');
       if (this.isActiveCard(card)) row.addClass('is-active');
       row.createEl('td', { text: card.basename });
-      row.createEl('td', { text: card.repo ?? '—' });
+      row.createEl('td', {
+        text: card.repo === null ? '—' : (repoLeaf(card.repo) ?? card.repo),
+        attr: card.repo === null ? {} : { title: card.repo },
+      });
       row.createEl('td', { text: card.state });
       row.createEl('td', { text: card.feature ?? '—' });
       const dateCell = row.createEl('td');
@@ -1327,6 +1329,15 @@ function listDirectories(target: string): string[] {
     .readdirSync(target, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
+}
+
+function projectFilterOptions(repos: string[]): Array<{ value: string; label: string }> {
+  const leaves = repos.map((repo) => repoLeaf(repo) ?? repo);
+  return repos.map((repo, index) => {
+    const leaf = leaves[index];
+    const repeated = leaves.filter((other) => other === leaf).length > 1;
+    return { value: repo, label: repeated ? repo : leaf };
+  });
 }
 
 function stateBadgeText(status: ProjectStatus): string {

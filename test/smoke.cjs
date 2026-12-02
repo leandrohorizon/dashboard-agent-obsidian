@@ -848,6 +848,14 @@ async function main() {
     baseTilesBeforeStates,
   );
 
+  const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]')];
+  check(
+    'badge de projeto do card mostra só o nome do repo, com o slug no title',
+    repoBadges.length > 0 &&
+      repoBadges.every((badge) => !badge.textContent.includes('/') && badge.getAttribute('title').endsWith(`/${badge.textContent}`)),
+    JSON.stringify(repoBadges.slice(0, 3).map((badge) => [badge.textContent, badge.getAttribute('title')])),
+  );
+
   const notifierButton = activateFor('Sistema de regras mais robusto');
   check(
     'ativar habilitado quando o projeto tem state e a pasta não casa com o repo',
