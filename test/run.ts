@@ -23,6 +23,12 @@ import {
 } from '../src/shared/paths';
 import { discoverProjects, type FsProbe } from '../src/projects/registry';
 import { readRepoSlug } from '../src/projects/remotes';
+import {
+  projectIndexPath,
+  readProjectIndex,
+  registryFromIndex,
+  type ProjectIndexDeps,
+} from '../src/projects/projectIndex';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -422,6 +428,62 @@ check(
   'projeto manual inexistente gera erro',
   registry.errors.some((error) => error.scope === 'project'),
 );
+
+const indexRoot = nodePath.resolve('/workspace');
+const indexFile = projectIndexPath(nodePath.resolve('/vault'));
+const indexedPath = (name: string): string => nodePath.join(indexRoot, name);
+const indexFs = (text: string | null, directories: string[]): ProjectIndexDeps => ({
+  readFile: () => text ?? '',
+  probe: (path) => {
+    if (path === indexFile) return text === null ? 'missing' : 'file';
+    return directories.includes(path) ? 'dir' : 'missing';
+  },
+});
+const indexText = (entries: unknown): string => JSON.stringify(entries);
+const validIndex = indexText([
+  { name: 'third_arm', path: indexedPath('third_arm'), repo: 'github.com/leandrohorizon/third-hand' },
+  { name: 'sem_git', path: indexedPath('sem_git'), repo: '' },
+  { name: 'sumiu', path: indexedPath('sumiu'), repo: 'github.com/o/sumiu' },
+  { name: 'sem_path', repo: 'github.com/o/x' },
+  'texto solto',
+]);
+const presentDirectories = [indexedPath('third_arm'), indexedPath('sem_git'), indexedPath('manual')];
+
+equal('índice ausente cai na varredura', readProjectIndex(indexFile, indexFs(null, [])), null);
+equal('índice com JSON inválido cai na varredura', readProjectIndex(indexFile, indexFs('{ quebrado', [])), null);
+equal('índice que não é lista cai na varredura', readProjectIndex(indexFile, indexFs('{"name": "x"}', [])), null);
+const indexWithBom = readProjectIndex(indexFile, indexFs('\ufeff[]', []));
+equal('índice com BOM é lido', indexWithBom, { projects: [], discarded: 0 });
+
+const parsedIndex = readProjectIndex(indexFile, indexFs(validIndex, presentDirectories));
+equal(
+  'índice válido lista as pastas existentes',
+  parsedIndex?.projects.map((project) => [project.name, project.repo]),
+  [['third_arm', 'github.com/leandrohorizon/third-hand'], ['sem_git', null]],
+);
+equal('entrada inválida ou com path inexistente é descartada e contada', parsedIndex?.discarded, 3);
+
+if (parsedIndex !== null) {
+  const indexedRegistry = registryFromIndex(
+    parsedIndex,
+    {
+      roots: [],
+      extraProjects: [indexedPath('manual'), indexedPath('third_arm'), indexedPath('manual-sumiu')],
+      excludedPaths: [indexedPath('sem_git')],
+    },
+    { homeDir: '/home/user', probe: indexFs(validIndex, presentDirectories).probe },
+  );
+  equal(
+    'índice lista projeto sem .agent_obsidian, aplica exclusões e une manuais',
+    indexedRegistry.projects.map((project) => [project.name, project.source, project.repo ?? 'ler-remote']),
+    [['manual', 'manual', 'ler-remote'], ['third_arm', 'index', 'github.com/leandrohorizon/third-hand']],
+  );
+  check('manual já indexado não vira duplicado', indexedRegistry.duplicates.length === 0);
+  check(
+    'manual inexistente fora do índice gera erro',
+    indexedRegistry.errors.some((error) => error.path === indexedPath('manual-sumiu')),
+  );
+}
 
 equal(
   'mesma chave para caminhos equivalentes',
