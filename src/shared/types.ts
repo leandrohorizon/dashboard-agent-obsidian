@@ -36,6 +36,9 @@ export interface BoardCard {
   status: StatusInfo;
   feature: string | null;
   featureInvalid: boolean;
+  workType: string;
+  workTypeInvalid: boolean;
+  owner: string | null;
   dates: Record<DateField, DateValue>;
   mtime: number;
   pendingTasks: number;
