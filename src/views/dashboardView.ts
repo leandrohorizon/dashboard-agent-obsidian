@@ -37,6 +37,7 @@ import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectInde
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
 import { pickByRepo, pullRequestLabel, repoLeaf } from '../shared/repo';
+import { DEFAULT_WORK_TYPE } from '../shared/cardMeta';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
 import {
   activateCurrentCard,
@@ -66,7 +67,7 @@ const TEXT_FILTER_DEBOUNCE_MS = 150;
 
 type ViewMode = 'board' | 'list' | 'projects';
 type SinceField = DateField | 'mtime';
-type SortField = DateField | 'mtime' | 'title' | 'project' | 'state';
+type SortField = DateField | 'mtime' | 'title' | 'project' | 'owner' | 'state';
 
 interface ProjectStatus {
   entry: ProjectEntry;
@@ -108,6 +109,7 @@ const SORT_LABELS: Record<SortField, string> = {
   completed: 'concluído',
   title: 'título',
   project: 'projeto',
+  owner: 'owner',
   state: 'estado',
 };
 
@@ -130,6 +132,8 @@ export class DashboardView extends ItemView {
 
   private filterProject = '';
   private filterFeature = '';
+  private filterWorkType = '';
+  private filterOwner = '';
   private filterStates = new Set<CardState>(CARD_STATES);
   private filterText = '';
   private filterSince = '';
@@ -401,6 +405,29 @@ export class DashboardView extends ItemView {
       this.render();
     });
 
+    this.renderSelect(bar, 'Tipo', [
+      { value: '', label: 'todos' },
+      ...uniqueValues([...WORK_TYPES, ...this.scan.cards.map((card) => card.workType)]).map((value) => ({
+        value,
+        label: value,
+      })),
+    ], this.filterWorkType, (value) => {
+      this.filterWorkType = value;
+      this.render();
+    });
+
+    this.renderSelect(bar, 'Owner', [
+      { value: '', label: 'todos' },
+      { value: '__none__', label: 'sem owner' },
+      ...uniqueValues(this.scan.cards.map((card) => card.owner)).map((value) => ({
+        value,
+        label: value,
+      })),
+    ], this.filterOwner, (value) => {
+      this.filterOwner = value;
+      this.render();
+    });
+
     const text = bar.createEl('input', { cls: 'aob-input', type: 'search' });
     text.placeholder = 'título ou descrição';
     text.value = this.filterText;
@@ -532,6 +559,11 @@ export class DashboardView extends ItemView {
     if (this.filterFeature === '__none__') cards = cards.filter((card) => card.feature === null);
     else if (this.filterFeature !== '') cards = cards.filter((card) => card.feature === this.filterFeature);
 
+    if (this.filterWorkType !== '') cards = cards.filter((card) => card.workType === this.filterWorkType);
+
+    if (this.filterOwner === '__none__') cards = cards.filter((card) => card.owner === null);
+    else if (this.filterOwner !== '') cards = cards.filter((card) => card.owner === this.filterOwner);
+
     if (this.filterText.trim() !== '') {
       const needle = this.filterText.trim().toLowerCase();
       cards = cards.filter(
@@ -566,6 +598,12 @@ export class DashboardView extends ItemView {
     if (field === 'project') {
       const sorted = [...cards].sort((left, right) =>
         (left.repo ?? '~').localeCompare(right.repo ?? '~'),
+      );
+      return this.sortDirection === 'asc' ? sorted : sorted.reverse();
+    }
+    if (field === 'owner') {
+      const sorted = [...cards].sort((left, right) =>
+        (left.owner ?? '~').localeCompare(right.owner ?? '~'),
       );
       return this.sortDirection === 'asc' ? sorted : sorted.reverse();
     }
@@ -639,6 +677,12 @@ export class DashboardView extends ItemView {
       parent.createSpan({ cls: 'aob-badge', text: repoLeaf(card.repo) ?? card.repo, attr: { title: card.repo } });
     }
     if (card.feature !== null) parent.createSpan({ cls: 'aob-badge', text: card.feature });
+    if (card.workType !== DEFAULT_WORK_TYPE) {
+      parent.createSpan({
+        cls: card.workTypeInvalid ? 'aob-badge aob-work-type is-warning' : 'aob-badge aob-work-type',
+        text: card.workType,
+      });
+    }
     if (isDivergent(card.state, card.status)) {
       parent.createSpan({ cls: 'aob-badge is-warning', text: `status ${card.status.value}` });
     } else if (card.status.kind === 'missing') {
@@ -744,6 +788,8 @@ export class DashboardView extends ItemView {
     kv(data, 'status', card.status.value ?? '—');
     kv(data, 'projeto', card.repo ?? '—');
     kv(data, 'feature', card.feature ?? '—');
+    kv(data, 'tipo', card.workType);
+    kv(data, 'owner', card.owner ?? '—');
     for (const field of DATE_FIELDS) kv(data, field, formatDateValue(card.dates[field]) || '—');
     kv(data, 'modificado', new Date(card.mtime).toISOString().slice(0, 10));
     kv(data, 'tarefas', `${card.pendingTasks} pendentes de ${card.totalTasks}`);
