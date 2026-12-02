@@ -778,6 +778,19 @@ async function main() {
   check('card criado aparece no kanban', createdTile !== undefined);
   if (createdTile) {
     createdTile.click();
+    const openPrButton = view.contentEl.querySelector('.aob-open-pr');
+    check('detalhe do card com PR mostra o botão de abrir o PR', openPrButton !== null);
+    if (openPrButton) {
+      const openedUrls = [];
+      const originalOpen = window.open;
+      window.open = (url) => {
+        openedUrls.push(url);
+        return null;
+      };
+      openPrButton.click();
+      window.open = originalOpen;
+      equal('abrir PR abre o pr_url do card', JSON.stringify(openedUrls), JSON.stringify(['https://github.com/org/repo/pull/1']));
+    }
     const createdPrButton = [...view.contentEl.querySelectorAll('.aob-copy')].find((button) =>
       /PR/.test(button.textContent),
     );

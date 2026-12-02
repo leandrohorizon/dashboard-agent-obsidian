@@ -724,8 +724,15 @@ export class DashboardView extends ItemView {
     });
     parent.createDiv({ cls: 'aob-aside-path', text: card.path });
 
-    const open = parent.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
+    const openButtons = parent.createDiv({ cls: 'aob-aside-buttons' });
+    const open = openButtons.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
     open.addEventListener('click', () => void this.openCard(card.path));
+    if (card.prUrl !== null && !card.prInvalid) {
+      const prUrl = card.prUrl;
+      const openPr = openButtons.createEl('button', { cls: 'aob-button aob-open-pr', text: 'Abrir PR' });
+      openPr.setAttribute('title', prUrl);
+      openPr.addEventListener('click', () => window.open(prUrl));
+    }
     parent.createEl('h4', { text: 'Dados' });
     const data = parent.createDiv({ cls: 'aob-kv' });
     kv(data, 'estado (pasta)', card.state);
