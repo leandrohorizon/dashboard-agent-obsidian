@@ -1,6 +1,6 @@
 export const COPIED_LABEL = 'Copiado — cole no agente';
 
-export const COPY_SECTION_HINT = 'Cada botão copia um texto pronto. Cole no seu agente (Claude Code) para ele fazer o passo.';
+export const COPY_SECTION_HINT = 'Cada botão copia um texto pronto. Cole no seu agente para ele fazer o passo.';
 
 export interface DialogText {
   title: string;
