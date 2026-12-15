@@ -69,6 +69,7 @@ import {
   clearCurrentCard,
   initializeStateFile,
   readState,
+  relocateCurrentCard,
   repairStateFile,
   writeWithConcurrencyCheck,
 } from '../src/state/agentStateStore';
@@ -1259,6 +1260,35 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   equal('comando de revisão', flowCommand('3.in_review', '/v/Card.md'), '/review-card "/v/Card.md"');
   equal('comando de concluir', flowCommand('4.done', '/v/Card.md'), '/complete-card "/v/Card.md"');
   equal('sem comando fora do fluxo', flowCommand('5.archived', '/v/Card.md'), null);
+}
+
+{
+  const relocateDir = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'aob-move-'));
+  const target = nodePath.join(relocateDir, '.agent_obsidian');
+  const oldPath = nodePath.join(relocateDir, 'board', '1.not_started', 'proj', 'Card.md');
+  const newPath = nodePath.join(relocateDir, 'board', '2.in_progress', 'proj', 'Card.md');
+  nodeFs.writeFileSync(
+    target,
+    JSON.stringify({ version: '2.0', current_card: { name: 'Card', path: oldPath }, chave_extra: 'preservar' }),
+  );
+
+  equal('regrava o caminho do card ativo', relocateCurrentCard(target, oldPath, newPath).kind, 'ok');
+  const relocated = JSON.parse(nodeFs.readFileSync(target, 'utf8'));
+  equal('card ativo aponta o caminho novo', relocated.current_card, { name: 'Card', path: newPath });
+  equal('regravar preserva outras chaves', relocated.chave_extra, 'preservar');
+
+  equal(
+    'recusa quando o card ativo já é outro',
+    relocateCurrentCard(target, oldPath, nodePath.join(relocateDir, 'x.md')).kind,
+    'blocked',
+  );
+  equal('recusa não altera o state', JSON.parse(nodeFs.readFileSync(target, 'utf8')).current_card.path, newPath);
+
+  nodeFs.writeFileSync(target, '{ quebrado');
+  equal('state inválido não é regravado', relocateCurrentCard(target, newPath, oldPath).kind, 'blocked');
+  nodeFs.rmSync(target);
+  equal('state ausente avisa', relocateCurrentCard(target, newPath, oldPath).kind, 'blocked');
+  nodeFs.rmSync(relocateDir, { recursive: true, force: true });
 }
 
 const total = passed + failures.length;
