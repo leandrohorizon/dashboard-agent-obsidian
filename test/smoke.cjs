@@ -751,14 +751,14 @@ async function main() {
   selectFor('Ordenar por').value = 'mtime';
   selectFor('Ordenar por').dispatchEvent(new window.Event('change'));
 
-  const sinceInput = view.contentEl.querySelector('.aob-since input[placeholder="dd/mm/aaaa"]');
+  const sinceInput = view.contentEl.querySelector('.aob-since input[type="date"]');
   check('filtro de data existe', sinceInput !== null);
-  sinceInput.value = '01/01/2020';
+  sinceInput.value = '2020-01-01';
   sinceInput.dispatchEvent(new window.Event('change'));
   equal('busca preservada ao mexer no filtro de data', searchBox().value, 'memoria');
   check('filtro de data mantém a busca aplicada', rowCount() <= rowsWithSearch, `${rowCount()} vs ${rowsWithSearch}`);
-  view.contentEl.querySelector('.aob-since input[placeholder="dd/mm/aaaa"]').value = '';
-  view.contentEl.querySelector('.aob-since input[placeholder="dd/mm/aaaa"]').dispatchEvent(new window.Event('change'));
+  view.contentEl.querySelector('.aob-since input[type="date"]').value = '';
+  view.contentEl.querySelector('.aob-since input[type="date"]').dispatchEvent(new window.Event('change'));
 
   typeSearch(searchBox(), '');
   await flushSearch();

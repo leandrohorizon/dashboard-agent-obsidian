@@ -19,7 +19,7 @@ import {
   type CardState,
   type DateField,
 } from '../shared/types';
-import { formatDateBr, formatIsoAsBr, isOnOrAfter, parseDateBr, sortWithEmptyLast } from '../shared/dates';
+import { formatDateBr, formatIsoAsBr, isOnOrAfter, parseDateValue, sortWithEmptyLast } from '../shared/dates';
 import { showsWorkTypeBadge, workTypeBadgeClass } from '../shared/workTypes';
 import {
   ACTIVE_BADGE_HINT,
@@ -462,16 +462,8 @@ export class DashboardView extends ItemView {
       this.renderBodyOnly();
     });
 
-    const sinceInput = since.createEl('input', {
-      cls: 'aob-input',
-      type: 'text',
-      attr: { placeholder: 'dd/mm/aaaa', 'aria-label': 'Data inicial no formato dd/mm/aaaa' },
-    });
+    const sinceInput = since.createEl('input', { cls: 'aob-input', type: 'date' });
     sinceInput.value = this.filterSince;
-    if (this.filterSince !== '' && parseDateBr(this.filterSince).kind !== 'valid') {
-      sinceInput.addClass('is-invalid');
-      sinceInput.setAttribute('title', 'Data inválida: use dd/mm/aaaa');
-    }
     sinceInput.addEventListener('change', () => {
       this.filterSince = sinceInput.value;
       this.renderBodyOnly();
@@ -785,7 +777,7 @@ export class DashboardView extends ItemView {
     }
 
     if (this.filterSince !== '') {
-      const since = parseDateBr(this.filterSince);
+      const since = parseDateValue(this.filterSince);
       cards = cards.filter((card) => {
         if (since.kind !== 'valid') return true;
         const value =
