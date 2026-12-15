@@ -17,6 +17,10 @@ Não conhece agente de IA nenhum: o comando sugerido é dado de configuração.
 
 ## Instalação
 
+O jeito recomendado é o instalador do vault `agent_obsidian`: na raiz do vault, rode `./install.sh` (ou `.\install.ps1` no Windows). Ele clona este repositório ao lado do vault, compila a partir de `origin/main` e instala o plugin em `.obsidian/plugins/` sem tocar no `data.json`. Use `--dry-run` para ver o plano antes.
+
+Instalação manual:
+
 ```bash
 git clone https://github.com/leandrohorizon/dashboard-agent-obsidian.git
 cd dashboard-agent-obsidian
