@@ -601,3 +601,12 @@
   display: block;
   margin: 8px auto 0;
 }
+
+.aob-input.is-invalid {
+  border-color: var(--text-error);
+}
+
+.aob-table .aob-badges {
+  display: inline-flex;
+  margin: 0 0 0 6px;
+}

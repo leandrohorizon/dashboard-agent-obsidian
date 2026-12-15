@@ -19,7 +19,15 @@ import {
   type CardState,
   type DateField,
 } from '../shared/types';
-import { formatDateValue, isOnOrAfter, parseDateValue, sortWithEmptyLast } from '../shared/dates';
+import { formatDateBr, formatIsoAsBr, isOnOrAfter, parseDateBr, sortWithEmptyLast } from '../shared/dates';
+import {
+  ACTIVE_BADGE_HINT,
+  DATE_FIELD_LABELS,
+  issuesHint,
+  stateHint,
+  stateLabel,
+  stateWithFolder,
+} from '../shared/labels';
 import {
   FIELD_LABELS,
   FILTER_FIELDS,
@@ -44,7 +52,6 @@ import {
   type FilterOption,
   type FilterRule,
 } from '../shared/filters';
-import { stateHint, stateLabel } from '../shared/labels';
 import { isDivergent } from '../shared/status';
 import { classifyLink, describeLinkKind, type LinkContext } from '../shared/links';
 import { highestSeverity, validateCard, type Issue } from '../shared/validation';
@@ -123,7 +130,7 @@ const SINCE_LABELS: Record<SinceField, string> = {
   mtime: 'modificado desde',
   created: 'criado desde',
   started: 'iniciado desde',
-  reviewed: 'em review desde',
+  reviewed: 'em revisão desde',
   completed: 'concluído desde',
 };
 
@@ -131,7 +138,7 @@ const SORT_LABELS: Record<SortField, string> = {
   mtime: 'modificado',
   created: 'criado',
   started: 'iniciado',
-  reviewed: 'em review',
+  reviewed: 'em revisão',
   completed: 'concluído',
   title: 'título',
   project: 'projeto',
@@ -455,8 +462,16 @@ export class DashboardView extends ItemView {
       this.renderBodyOnly();
     });
 
-    const sinceInput = since.createEl('input', { cls: 'aob-input', type: 'date' });
+    const sinceInput = since.createEl('input', {
+      cls: 'aob-input',
+      type: 'text',
+      attr: { placeholder: 'dd/mm/aaaa', 'aria-label': 'Data inicial no formato dd/mm/aaaa' },
+    });
     sinceInput.value = this.filterSince;
+    if (this.filterSince !== '' && parseDateBr(this.filterSince).kind !== 'valid') {
+      sinceInput.addClass('is-invalid');
+      sinceInput.setAttribute('title', 'Data inválida: use dd/mm/aaaa');
+    }
     sinceInput.addEventListener('change', () => {
       this.filterSince = sinceInput.value;
       this.renderBodyOnly();
@@ -770,7 +785,7 @@ export class DashboardView extends ItemView {
     }
 
     if (this.filterSince !== '') {
-      const since = parseDateValue(this.filterSince);
+      const since = parseDateBr(this.filterSince);
       cards = cards.filter((card) => {
         if (since.kind !== 'valid') return true;
         const value =
@@ -833,12 +848,16 @@ export class DashboardView extends ItemView {
       const column = board.createDiv({ cls: 'aob-column' });
       const inColumn = cards.filter((card) => card.state === state);
       const header = column.createDiv({ cls: 'aob-column-header' });
-      header.createSpan({ cls: 'aob-column-name', text: state });
+      header.createSpan({
+        cls: 'aob-column-name',
+        text: stateLabel(state),
+        attr: { 'data-state': state, title: stateHint(state) },
+      });
       header.createSpan({ cls: 'aob-column-count', text: String(inColumn.length) });
 
       if (inColumn.length === 0) {
         column.addClass('is-empty');
-        column.setAttribute('title', `${state}: nenhum card`);
+        column.setAttribute('title', `${stateLabel(state)} (${state}): nenhum card`);
         continue;
       }
 
@@ -853,7 +872,7 @@ export class DashboardView extends ItemView {
 
     tile.createDiv({ cls: 'aob-card-title', text: card.basename });
     const badges = tile.createDiv({ cls: 'aob-badges' });
-    if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo' });
+    if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     this.renderBadges(badges, card);
 
     tile.addEventListener('click', () => {
@@ -874,13 +893,21 @@ export class DashboardView extends ItemView {
       });
     }
     if (isDivergent(card.state, card.status)) {
-      parent.createSpan({ cls: 'aob-badge is-warning', text: `status ${card.status.value}` });
+      parent.createSpan({
+        cls: 'aob-badge is-warning',
+        text: `status ${card.status.value}`,
+        attr: { title: `O status do card diverge da pasta em que ele está (${card.state})` },
+      });
     } else if (card.status.kind === 'missing') {
-      parent.createSpan({ cls: 'aob-badge is-warning', text: 'sem status' });
+      parent.createSpan({ cls: 'aob-badge is-warning', text: 'sem status', attr: { title: 'O card não tem o campo status no cabeçalho' } });
     }
-    const severity = highestSeverity(validateCard(card));
-    if (severity === 'error') parent.createSpan({ cls: 'aob-badge is-error', text: 'validação' });
-    else if (severity === 'warning') parent.createSpan({ cls: 'aob-badge is-warning', text: 'aviso' });
+    const issues = validateCard(card);
+    const severity = highestSeverity(issues);
+    if (severity === 'error') {
+      parent.createSpan({ cls: 'aob-badge is-error', text: 'validação', attr: { title: issuesHint(issues, 'error') } });
+    } else if (severity === 'warning') {
+      parent.createSpan({ cls: 'aob-badge is-warning', text: 'aviso', attr: { title: issuesHint(issues, 'warning') } });
+    }
     if (card.prUrl !== null && !card.prInvalid) parent.createSpan({ cls: 'aob-badge', text: 'PR' });
   }
 
@@ -888,7 +915,7 @@ export class DashboardView extends ItemView {
     const cards = this.visibleCards();
     const table = parent.createEl('table', { cls: 'aob-table' });
     const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Título', 'Projeto', 'Estado', 'Feature', 'Data', 'PR']) {
+    for (const label of ['Título', 'Projeto', 'Estado', 'Feature', this.listDateColumnLabel(), 'PR']) {
       head.createEl('th', { text: label });
     }
 
@@ -897,17 +924,19 @@ export class DashboardView extends ItemView {
       const row = body.createEl('tr');
       if (card.path === this.selectedPath) row.addClass('is-selected');
       if (this.isActiveCard(card)) row.addClass('is-active');
-      row.createEl('td', { text: card.basename });
+      const titleCell = row.createEl('td');
+      titleCell.createSpan({ text: card.basename });
+      this.renderListBadges(titleCell, card);
       row.createEl('td', {
         text: card.repo === null ? '—' : (repoLeaf(card.repo) ?? card.repo),
         attr: card.repo === null ? {} : { title: card.repo },
       });
-      row.createEl('td', { text: card.state });
+      row.createEl('td', { text: stateLabel(card.state), attr: { 'data-state': card.state, title: stateHint(card.state) } });
       row.createEl('td', { text: card.feature ?? '—' });
       const dateCell = row.createEl('td');
-      if (this.sortField === 'mtime') dateCell.setText(new Date(card.mtime).toISOString().slice(0, 10));
+      if (this.sortField === 'mtime') dateCell.setText(formatIsoAsBr(isoFromTime(card.mtime)));
       else if ((DATE_FIELDS as readonly string[]).includes(this.sortField)) {
-        dateCell.setText(formatDateValue(card.dates[this.sortField as DateField]) || '—');
+        dateCell.setText(formatDateBr(card.dates[this.sortField as DateField]) || '—');
       } else {
         dateCell.setText('—');
       }
@@ -927,6 +956,26 @@ export class DashboardView extends ItemView {
     this.renderEmptyResult(parent, cards.length);
   }
 
+  private listDateColumnLabel(): string {
+    if (this.sortField === 'mtime') return 'Data (modificado)';
+    if ((DATE_FIELDS as readonly string[]).includes(this.sortField)) {
+      return `Data (${SORT_LABELS[this.sortField]})`;
+    }
+    return 'Data';
+  }
+
+  private renderListBadges(parent: HTMLElement, card: BoardCard): void {
+    const badges = parent.createDiv({ cls: 'aob-badges' });
+    if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
+    const issues = validateCard(card);
+    const severity = highestSeverity(issues);
+    if (severity === 'error') {
+      badges.createSpan({ cls: 'aob-badge is-error', text: 'validação', attr: { title: issuesHint(issues, 'error') } });
+    } else if (severity === 'warning') {
+      badges.createSpan({ cls: 'aob-badge is-warning', text: 'aviso', attr: { title: issuesHint(issues, 'warning') } });
+    }
+  }
+
   private renderDetail(parent: HTMLElement): void {
     if (this.scan === null) return;
     const card = this.selectedPath === null ? undefined : cardByPath(this.scan, this.selectedPath);
@@ -944,7 +993,7 @@ export class DashboardView extends ItemView {
     const titles = head.createDiv({ cls: 'aob-aside-titles' });
     titles.createDiv({ cls: 'aob-aside-title', text: card.basename });
     if (this.isActiveCard(card)) {
-      titles.createSpan({ cls: 'aob-badge is-active', text: 'ativo' });
+      titles.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     }
     const close = head.createEl('button', { cls: 'aob-close', text: '×' });
     close.setAttribute('aria-label', 'Fechar detalhe do card');
@@ -968,14 +1017,14 @@ export class DashboardView extends ItemView {
     }
     parent.createEl('h4', { text: 'Dados' });
     const data = parent.createDiv({ cls: 'aob-kv' });
-    kv(data, 'estado (pasta)', card.state);
+    kv(data, 'estado', stateWithFolder(card.state));
     kv(data, 'status', card.status.value ?? '—');
     kv(data, 'projeto', card.repo ?? '—');
     kv(data, 'feature', card.feature ?? '—');
     kv(data, 'tipo', card.workType);
     kv(data, 'owner', card.owner ?? '—');
-    for (const field of DATE_FIELDS) kv(data, field, formatDateValue(card.dates[field]) || '—');
-    kv(data, 'modificado', new Date(card.mtime).toISOString().slice(0, 10));
+    for (const field of DATE_FIELDS) kv(data, DATE_FIELD_LABELS[field], formatDateBr(card.dates[field]) || '—');
+    kv(data, 'modificado', formatIsoAsBr(isoFromTime(card.mtime)));
     kv(data, 'tarefas', `${card.pendingTasks} pendentes de ${card.totalTasks}`);
 
     const issues = validateCard(card);
@@ -1026,7 +1075,7 @@ export class DashboardView extends ItemView {
       item.createSpan({ cls: `aob-badge is-${resolution.kind}`, text: describeLinkKind(resolution.kind) });
       if (resolution.kind === 'card' || resolution.kind === 'ambiguous') {
         for (const target of resolution.targets) {
-          item.createSpan({ cls: 'aob-badge', text: target.state });
+          item.createSpan({ cls: 'aob-badge', text: stateLabel(target.state), attr: { title: stateHint(target.state) } });
         }
       }
     }
@@ -1040,7 +1089,7 @@ export class DashboardView extends ItemView {
     for (const dependent of dependents) {
       const item = dependentsList.createEl('li');
       item.createSpan({ cls: 'aob-link-name', text: dependent.basename });
-      item.createSpan({ cls: 'aob-badge', text: dependent.state });
+      item.createSpan({ cls: 'aob-badge', text: stateLabel(dependent.state), attr: { title: stateHint(dependent.state) } });
       item.addEventListener('click', () => {
         this.selectedPath = dependent.path;
         this.render();
@@ -1768,7 +1817,7 @@ class CreateCardModal extends Modal {
     const stateField = this.contentEl.createDiv({ cls: 'aob-form-row' });
     stateField.createEl('label', { cls: 'aob-form-label', text: 'Pasta' });
     const stateSelect = stateField.createEl('select', { cls: 'aob-select' });
-    for (const state of CREATABLE_STATES) stateSelect.createEl('option', { value: state, text: state });
+    for (const state of CREATABLE_STATES) stateSelect.createEl('option', { value: state, text: stateWithFolder(state) });
     stateSelect.value = this.stateValue;
     stateSelect.addEventListener('change', () => {
       this.stateValue = stateSelect.value as CardState;
