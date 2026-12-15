@@ -493,3 +493,39 @@
   color: var(--text-on-accent);
   border-color: var(--interactive-accent);
 }
+
+.aob-rule {
+  flex-wrap: wrap;
+}
+
+.aob-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.aob-tag {
+  --aob-tag-hue: 210;
+  font-size: var(--font-ui-smaller);
+  padding: 1px 8px;
+  border-radius: var(--radius-s);
+  border: 1px solid transparent;
+  background: hsla(var(--aob-tag-hue), 60%, 50%, 0.12);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.aob-tag.is-selected {
+  background: hsla(var(--aob-tag-hue), 60%, 50%, 0.35);
+  color: var(--text-normal);
+  border-color: hsla(var(--aob-tag-hue), 60%, 50%, 0.8);
+}
+
+.aob-tag-0 { --aob-tag-hue: 210; }
+.aob-tag-1 { --aob-tag-hue: 150; }
+.aob-tag-2 { --aob-tag-hue: 30; }
+.aob-tag-3 { --aob-tag-hue: 280; }
+.aob-tag-4 { --aob-tag-hue: 0; }
+.aob-tag-5 { --aob-tag-hue: 180; }
+.aob-tag-6 { --aob-tag-hue: 55; }
+.aob-tag-7 { --aob-tag-hue: 330; }

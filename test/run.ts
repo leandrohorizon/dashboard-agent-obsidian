@@ -31,6 +31,17 @@ import {
   registryFromIndex,
   type ProjectIndexDeps,
 } from '../src/projects/projectIndex';
+import {
+  applyFilterRules,
+  emptyFilterRules,
+  hasActiveRules,
+  parseFilterRules,
+  setRuleOperator,
+  tagColorIndex,
+  toggleRuleValue,
+  matchesRule,
+  type FilterRule,
+} from '../src/shared/filters';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -876,6 +887,89 @@ equal('ignora caminho vazio', addUniquePath([workspaceRoot], '   ', settingsHome
 if (process.platform === 'win32') {
   equal('ignora pasta repetida com caixa diferente no Windows', addUniquePath(['C:\\Dev'], 'c:\\dev', settingsHome), null);
 }
+
+
+const filterCard = (name: string, repo: string | null, feature: string | null): BoardCard =>
+  ({ basename: name, repo, feature }) as BoardCard;
+const cardA = filterCard('a', 'github.com/org/alpha', 'login');
+const cardB = filterCard('b', 'github.com/org/beta', 'login');
+const cardC = filterCard('c', 'github.com/org/alpha', 'pagamento');
+const cardSemFeature = filterCard('d', 'github.com/org/beta', null);
+const cardSemProjeto = filterCard('e', null, null);
+const allFilterCards = [cardA, cardB, cardC, cardSemFeature, cardSemProjeto];
+const names = (cards: BoardCard[]): string => cards.map((card) => card.basename).join('');
+const featureRule = (operator: FilterRule['operator'], values: string[] = []): FilterRule => ({
+  field: 'feature',
+  operator,
+  values,
+});
+
+equal('Contém com um valor', names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login'])))), 'ab');
+equal(
+  'Contém com vários valores casa qualquer um',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login', 'pagamento'])))),
+  'abc',
+);
+equal(
+  'Contém não casa card sem o campo',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login', 'pagamento'])))).includes('d'),
+  false,
+);
+equal(
+  'Não contém mantém o card sem o campo',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['login'])))),
+  'cde',
+);
+equal(
+  'Não contém com vários valores exclui todos eles',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['login', 'pagamento'])))),
+  'de',
+);
+equal('Está vazio pega só quem não tem o campo', names(allFilterCards.filter((card) => matchesRule(card, featureRule('isEmpty')))), 'de');
+equal('Não está vazio pega só quem tem o campo', names(allFilterCards.filter((card) => matchesRule(card, featureRule('isNotEmpty')))), 'abc');
+equal(
+  'Está vazio ignora valores marcados',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('isEmpty', ['login'])))),
+  'de',
+);
+equal('Contém sem valores não filtra', names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains')))), 'abcde');
+equal('Não contém sem valores não filtra', names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains')))), 'abcde');
+equal('Não contém valor inexistente mantém todos', names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['fantasma'])))), 'abcde');
+
+const combined = emptyFilterRules();
+combined.project = { field: 'project', operator: 'contains', values: ['github.com/org/alpha'] };
+combined.feature = featureRule('notContains', ['login']);
+equal('regras de campos diferentes se compõem', names(applyFilterRules(allFilterCards, combined)), 'c');
+equal('sem regras ativas nada é filtrado', names(applyFilterRules(allFilterCards, emptyFilterRules())), 'abcde');
+equal('regra Está vazio conta como ativa', hasActiveRules({ ...emptyFilterRules(), feature: featureRule('isEmpty') }), true);
+equal('regras vazias não contam como ativas', hasActiveRules(emptyFilterRules()), false);
+equal('projeto Está vazio acha o card sem projeto', names(applyFilterRules(allFilterCards, { ...emptyFilterRules(), project: { field: 'project', operator: 'isEmpty', values: [] } })), 'e');
+
+equal('marcar valor acrescenta', toggleRuleValue(featureRule('contains', ['login']), 'pagamento').values, ['login', 'pagamento']);
+equal('marcar de novo remove', toggleRuleValue(featureRule('contains', ['login']), 'login').values, []);
+equal('trocar operador preserva os valores', setRuleOperator(featureRule('contains', ['login']), 'notContains').values, ['login']);
+equal('cor da etiqueta é estável', tagColorIndex('login') === tagColorIndex('login'), true);
+equal('cor da etiqueta fica na paleta', [...'abcdefghijk'].every((letter) => tagColorIndex(letter) >= 0 && tagColorIndex(letter) < 8), true);
+
+const persisted = parseFilterRules(JSON.parse(JSON.stringify(combined)));
+equal('regras salvas voltam iguais', persisted, combined);
+equal('dado ausente volta ao padrão', parseFilterRules(undefined), emptyFilterRules());
+equal('dado corrompido volta ao padrão', parseFilterRules('lixo'), emptyFilterRules());
+equal(
+  'operador inválido cai em Contém',
+  parseFilterRules({ feature: { operator: 'igual', values: ['x'] } }).feature,
+  featureRule('contains', ['x']),
+);
+equal(
+  'valores inválidos e repetidos são descartados',
+  parseFilterRules({ feature: { operator: 'contains', values: ['x', 3, 'x', null] } }).feature.values,
+  ['x'],
+);
+equal(
+  'campo desconhecido é ignorado',
+  parseFilterRules({ owner: { operator: 'contains', values: ['x'] } }),
+  emptyFilterRules(),
+);
 
 const total = passed + failures.length;
 if (failures.length > 0) {

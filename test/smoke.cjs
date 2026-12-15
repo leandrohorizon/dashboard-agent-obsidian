@@ -639,7 +639,7 @@ async function main() {
 
   const projectSelect = selectFor('Projeto');
   check('filtro de projeto existe', projectSelect !== null);
-  projectSelect.value = '__none__';
+  projectSelect.value = 'isEmpty';
   projectSelect.dispatchEvent(new window.Event('change'));
   equal('busca preservada ao mexer no filtro de projeto', searchBox().value, 'memoria');
   const projectsAfterFilter = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
@@ -650,7 +650,7 @@ async function main() {
     projectsAfterFilter.every((project) => project === '—'),
     JSON.stringify(projectsAfterFilter),
   );
-  selectFor('Projeto').value = '';
+  selectFor('Projeto').value = 'contains';
   selectFor('Projeto').dispatchEvent(new window.Event('change'));
 
   const sortSelect = selectFor('Ordenar por');

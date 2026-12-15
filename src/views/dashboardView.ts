@@ -20,6 +20,20 @@ import {
   type DateField,
 } from '../shared/types';
 import { formatDateValue, isOnOrAfter, parseDateValue, sortWithEmptyLast } from '../shared/dates';
+import {
+  FIELD_LABELS,
+  FILTER_FIELDS,
+  FILTER_OPERATORS,
+  OPERATOR_LABELS,
+  applyFilterRules,
+  operatorNeedsValues,
+  setRuleOperator,
+  tagColorIndex,
+  toggleRuleValue,
+  type FilterField,
+  type FilterOperator,
+  type FilterRule,
+} from '../shared/filters';
 import { isDivergent } from '../shared/status';
 import { classifyLink, describeLinkKind, type LinkContext } from '../shared/links';
 import { highestSeverity, validateCard, type Issue } from '../shared/validation';
@@ -130,8 +144,6 @@ export class DashboardView extends ItemView {
   private refreshHandle: number | null = null;
   private textFilterHandle: number | null = null;
 
-  private filterProject = '';
-  private filterFeature = '';
   private filterWorkType = '';
   private filterOwner = '';
   private filterStates = new Set<CardState>(CARD_STATES);
@@ -384,26 +396,7 @@ export class DashboardView extends ItemView {
     if (this.scan === null) return;
     const bar = parent.createDiv({ cls: 'aob-filters' });
 
-    this.renderSelect(bar, 'Projeto', [
-      { value: '', label: 'todos' },
-      { value: '__none__', label: 'sem projeto' },
-      ...projectFilterOptions(uniqueValues(this.scan.cards.map((card) => card.repo))),
-    ], this.filterProject, (value) => {
-      this.filterProject = value;
-      this.render();
-    });
-
-    this.renderSelect(bar, 'Feature', [
-      { value: '', label: 'todas' },
-      { value: '__none__', label: 'sem feature' },
-      ...uniqueValues(this.scan.cards.map((card) => card.feature)).map((value) => ({
-        value,
-        label: value,
-      })),
-    ], this.filterFeature, (value) => {
-      this.filterFeature = value;
-      this.render();
-    });
+    for (const field of FILTER_FIELDS) this.renderRuleFilter(bar, field);
 
     this.renderSelect(bar, 'Tipo', [
       { value: '', label: 'todos' },
@@ -506,6 +499,48 @@ export class DashboardView extends ItemView {
     select.addEventListener('change', () => onChange(select.value));
   }
 
+  private renderRuleFilter(parent: HTMLElement, field: FilterField): void {
+    if (this.scan === null) return;
+    const rule = this.host.settings.filters[field];
+    const wrapper = parent.createDiv({ cls: 'aob-field aob-rule' });
+    wrapper.createSpan({ cls: 'aob-field-label', text: FIELD_LABELS[field] });
+
+    const operator = wrapper.createEl('select', { cls: 'aob-select' });
+    for (const option of FILTER_OPERATORS) {
+      operator.createEl('option', { value: option, text: OPERATOR_LABELS[option] });
+    }
+    operator.value = rule.operator;
+    operator.addEventListener('change', () =>
+      this.updateRule(setRuleOperator(rule, operator.value as FilterOperator)),
+    );
+
+    if (!operatorNeedsValues(rule.operator)) return;
+    const tags = wrapper.createDiv({ cls: 'aob-tags' });
+    const options = this.ruleValueOptions(field, rule);
+    const labels = new Map(projectFilterOptions(options).map((option) => [option.value, option.label]));
+    for (const value of options) {
+      const selected = rule.values.includes(value);
+      const tag = tags.createEl('button', {
+        cls: `aob-tag aob-tag-${tagColorIndex(value)}${selected ? ' is-selected' : ''}`,
+        text: field === 'project' ? (labels.get(value) ?? value) : value,
+        attr: { title: value, 'aria-pressed': String(selected) },
+      });
+      tag.addEventListener('click', () => this.updateRule(toggleRuleValue(rule, value)));
+    }
+  }
+
+  private ruleValueOptions(field: FilterField, rule: FilterRule): string[] {
+    if (this.scan === null) return rule.values;
+    const present = uniqueValues(this.scan.cards.map((card) => (field === 'project' ? card.repo : card.feature)));
+    return [...present, ...rule.values.filter((value) => !present.includes(value))];
+  }
+
+  private updateRule(rule: FilterRule): void {
+    this.host.settings.filters[rule.field] = rule;
+    void this.host.saveFilters();
+    this.render();
+  }
+
   private renderBodyOnly(): void {
     if (this.scan === null) return;
     const results = this.contentEl.querySelector('.aob-results');
@@ -553,11 +588,7 @@ export class DashboardView extends ItemView {
 
     let cards = this.scan.cards.filter((card) => this.filterStates.has(card.state));
 
-    if (this.filterProject === '__none__') cards = cards.filter((card) => card.repo === null);
-    else if (this.filterProject !== '') cards = cards.filter((card) => card.repo === this.filterProject);
-
-    if (this.filterFeature === '__none__') cards = cards.filter((card) => card.feature === null);
-    else if (this.filterFeature !== '') cards = cards.filter((card) => card.feature === this.filterFeature);
+    cards = applyFilterRules(cards, this.host.settings.filters);
 
     if (this.filterWorkType !== '') cards = cards.filter((card) => card.workType === this.filterWorkType);
 
