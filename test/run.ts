@@ -50,7 +50,7 @@ import {
   type FilterRule,
 } from '../src/shared/filters';
 import { WORK_TYPES } from '../src/shared/cardTemplate';
-import { WORK_TYPE_COLORS, isWorkType, parseWorkType, workTypeBadgeClass } from '../src/shared/workTypes';
+import { WORK_TYPE_COLORS, isWorkType, parseWorkType, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -1094,6 +1094,9 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
     check(`badge de ${type} recebe a classe do tipo`, workTypeBadgeClass(type).includes(`is-type-${type}`));
   }
   check('work_type desconhecido fica sem cor de tipo', !workTypeBadgeClass('outro').includes('is-type-'));
+  check('implementation (padrão) não mostra badge', !showsWorkTypeBadge('implementation', false));
+  check('epic mostra badge', showsWorkTypeBadge('epic', false));
+  check('work_type inválido mostra badge de aviso', showsWorkTypeBadge('outro', true));
   check('work_type reconhecido é válido', isWorkType('epic') && !isWorkType('outro'));
   equal('work_type ausente vira nulo', parseWorkType(undefined), null);
   equal('work_type vazio vira nulo', parseWorkType('  '), null);

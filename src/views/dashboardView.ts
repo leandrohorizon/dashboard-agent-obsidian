@@ -20,7 +20,7 @@ import {
   type DateField,
 } from '../shared/types';
 import { formatDateBr, formatIsoAsBr, isOnOrAfter, parseDateBr, sortWithEmptyLast } from '../shared/dates';
-import { workTypeBadgeClass } from '../shared/workTypes';
+import { showsWorkTypeBadge, workTypeBadgeClass } from '../shared/workTypes';
 import {
   ACTIVE_BADGE_HINT,
   DATE_FIELD_LABELS,
@@ -960,6 +960,7 @@ export class DashboardView extends ItemView {
   }
 
   private renderWorkTypeBadge(parent: HTMLElement, card: BoardCard): void {
+    if (!showsWorkTypeBadge(card.workType, card.workTypeInvalid)) return;
     const cls = card.workTypeInvalid ? 'aob-badge is-work-type is-warning' : workTypeBadgeClass(card.workType);
     parent.createSpan({ cls, text: card.workType, attr: { title: 'work_type' } });
   }
