@@ -451,6 +451,17 @@
   text-align: left;
 }
 
+.aob-copy.is-copied {
+  border-color: var(--color-green);
+  color: var(--color-green);
+}
+
+.aob-danger-zone {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-red);
+}
+
 .aob-empty {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);

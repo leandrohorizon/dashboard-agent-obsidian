@@ -3,6 +3,14 @@ import { classifyLink } from '../src/shared/links';
 import { countTasks, extractLinks, extractSection, isEmptySection } from '../src/shared/text';
 import { formatDateBr, formatIsoAsBr, parseDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
 import { DATE_FIELD_LABELS, STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
+import {
+  CLEAR_ACTIVE_CARD_BUTTON,
+  COPIED_LABEL,
+  clearActiveCardDialog,
+  copyButtonLabel,
+  prepareProjectDialog,
+  replaceActiveCardDialog,
+} from '../src/shared/dialogTexts';
 import { validateCard } from '../src/shared/validation';
 import { normalizeWorkType, resolveOwner } from '../src/shared/cardMeta';
 import { CARD_STATES, DATE_FIELDS, type BoardCard } from '../src/shared/types';
@@ -1101,6 +1109,34 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   equal('work_type ausente vira nulo', parseWorkType(undefined), null);
   equal('work_type vazio vira nulo', parseWorkType('  '), null);
   equal('work_type é lido sem espaços', parseWorkType(' epic '), 'epic');
+}
+
+{
+  const stylesheet = nodeFs.readFileSync(nodePath.join(__dirname, '..', '..', 'styles.css'), 'utf-8');
+  const jargon = /current_card|\.agent_obsidian\b.*(atômica|backup)|[A-Za-z]:[\\/]/;
+  const dialogs = [
+    replaceActiveCardDialog('Card novo', 'meu-app', 'Card velho'),
+    prepareProjectDialog('Card novo', 'meu-app'),
+    clearActiveCardDialog('meu-app', 'Card velho'),
+  ];
+
+  check('botão de copiar diz onde colar', copyButtonLabel('Trabalhar').includes('colar no agente'));
+  check('botão de copiar mantém o nome da ação', copyButtonLabel('Trabalhar').endsWith('Trabalhar'));
+  check('retorno ao copiar diz "Copiado"', COPIED_LABEL.startsWith('Copiado'));
+  check('retorno ao copiar diz o próximo passo', COPIED_LABEL.includes('cole'));
+  check('retorno ao copiar tem estilo próprio', stylesheet.includes('.aob-copy.is-copied {'));
+  for (const dialog of dialogs) {
+    check(`diálogo "${dialog.title}" sem jargão nem caminho`, !jargon.test(`${dialog.title} ${dialog.body}`), dialog.body);
+  }
+  check('troca de card cita o card atual e o novo', dialogs[0].body.includes('Card velho') && dialogs[0].body.includes('Card novo'));
+  check('troca de card diz que nada é apagado', dialogs[0].body.includes('Nenhum card é apagado'));
+  check('preparar projeto explica o que será criado', dialogs[1].body.includes('arquivo de configuração'));
+  check('preparar projeto não mostra caminho', !dialogs[1].body.includes('/') && !dialogs[1].body.includes('\\'));
+  check('limpar diz que o card não é apagado', dialogs[2].body.includes('não é apagado'));
+  check('limpar sem nome usa texto neutro', clearActiveCardDialog('meu-app', null).body.includes('(sem nome)'));
+  equal('botão destrutivo em linguagem comum', CLEAR_ACTIVE_CARD_BUTTON, 'Tirar card ativo');
+  check('ação destrutiva fica em área separada', stylesheet.includes('.aob-danger-zone {'));
+  check('botão destrutivo tem estilo de perigo', stylesheet.includes('.aob-button.is-danger {'));
 }
 
 const total = passed + failures.length;
