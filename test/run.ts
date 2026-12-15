@@ -8,6 +8,8 @@ import {
   COPIED_LABEL,
   clearActiveCardDialog,
   copyButtonLabel,
+  flowMoveDialog,
+  moveConflictMessage,
   prepareProjectDialog,
   replaceActiveCardDialog,
 } from '../src/shared/dialogTexts';
@@ -1260,6 +1262,12 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   equal('comando de revisão', flowCommand('3.in_review', '/v/Card.md'), '/review-card "/v/Card.md"');
   equal('comando de concluir', flowCommand('4.done', '/v/Card.md'), '/complete-card "/v/Card.md"');
   equal('sem comando fora do fluxo', flowCommand('5.archived', '/v/Card.md'), null);
+
+  const reviewDialog = flowMoveDialog('Card', '3.in_review');
+  check('aviso usa o rótulo legível', reviewDialog.title.includes('Em revisão'), reviewDialog.title);
+  check('aviso explica o PR que não será aberto', reviewDialog.body.includes('PR'), reviewDialog.body);
+  equal('botões do aviso', [reviewDialog.confirmLabel, reviewDialog.copyLabel], ['Mover mesmo assim', 'Copiar o comando']);
+  check('conflito diz o estado', moveConflictMessage('Card', '4.done').includes('Concluído'));
 }
 
 {

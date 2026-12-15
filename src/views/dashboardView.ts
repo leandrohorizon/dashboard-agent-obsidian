@@ -1,5 +1,6 @@
 import {
   ItemView,
+  Menu,
   Modal,
   Notice,
   Platform,
@@ -33,12 +34,21 @@ import {
   CLEAR_ACTIVE_CARD_BUTTON,
   COPIED_LABEL,
   COPY_SECTION_HINT,
+  MOVE_MENU_BUTTON,
+  activeCardPathKeptMessage,
   clearActiveCardDialog,
   copyButtonLabel,
+  flowMoveDialog,
+  moveConflictMessage,
+  moveDoneMessage,
+  moveFailedMessage,
   prepareProjectDialog,
   replaceActiveCardDialog,
+  statusNotUpdatedMessage,
   type DialogText,
+  type FlowMoveDialogText,
 } from '../shared/dialogTexts';
+import { applyMoveFrontmatter, flowCommand, planMove } from '../shared/cardMove';
 import {
   FIELD_LABELS,
   FILTER_FIELDS,
@@ -114,6 +124,7 @@ import {
   clearCurrentCard,
   initializeStateFile,
   readState,
+  relocateCurrentCard,
   repairStateFile,
   type StateSnapshot,
 } from '../state/agentStateStore';
@@ -202,6 +213,8 @@ export class DashboardView extends ItemView {
   private activeCardPaths = new Set<string>();
   private refreshHandle: number | null = null;
   private textFilterHandle: number | null = null;
+  private draggingCard: BoardCard | null = null;
+  private moving = false;
 
   private openFilter: FilterKey | null = null;
   private popoverEl: HTMLElement | null = null;
@@ -880,6 +893,7 @@ export class DashboardView extends ItemView {
 
     for (const state of shownStates(this.scan.existingStates, this.filterStates)) {
       const column = board.createDiv({ cls: 'aob-column' });
+      this.makeDropTarget(column, state);
       const inColumn = cards.filter((card) => card.state === state);
       const header = column.createDiv({ cls: 'aob-column-header' });
       header.createSpan({
@@ -899,6 +913,28 @@ export class DashboardView extends ItemView {
     }
   }
 
+  private makeDropTarget(column: HTMLElement, state: CardState): void {
+    const accepts = (): boolean => this.draggingCard !== null && this.draggingCard.state !== state;
+
+    column.addEventListener('dragover', (event) => {
+      if (!accepts()) return;
+      event.preventDefault();
+      column.addClass('is-drop-target');
+    });
+    column.addEventListener('dragleave', (event) => {
+      if (event.relatedTarget instanceof Node && column.contains(event.relatedTarget)) return;
+      column.removeClass('is-drop-target');
+    });
+    column.addEventListener('drop', (event) => {
+      column.removeClass('is-drop-target');
+      const card = this.draggingCard;
+      this.draggingCard = null;
+      if (card === null || card.state === state) return;
+      event.preventDefault();
+      void this.moveCard(card, state);
+    });
+  }
+
   private renderCardTile(parent: HTMLElement, card: BoardCard): void {
     const tile = parent.createDiv({ cls: 'aob-card' });
     if (card.path === this.selectedPath) tile.addClass('is-selected');
@@ -912,6 +948,20 @@ export class DashboardView extends ItemView {
     tile.addEventListener('click', () => {
       this.selectedPath = card.path;
       this.render();
+    });
+    this.makeDraggable(tile, card);
+  }
+
+  private makeDraggable(tile: HTMLElement, card: BoardCard): void {
+    tile.setAttribute('draggable', 'true');
+    tile.addEventListener('dragstart', (event) => {
+      this.draggingCard = card;
+      event.dataTransfer?.setData('text/plain', card.path);
+      tile.addClass('is-dragging');
+    });
+    tile.addEventListener('dragend', () => {
+      this.draggingCard = null;
+      tile.removeClass('is-dragging');
     });
   }
 
@@ -1043,6 +1093,8 @@ export class DashboardView extends ItemView {
     const openButtons = parent.createDiv({ cls: 'aob-aside-buttons' });
     const open = openButtons.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
     open.addEventListener('click', () => void this.openCard(card.path));
+    const move = openButtons.createEl('button', { cls: 'aob-button aob-move', text: MOVE_MENU_BUTTON });
+    move.addEventListener('click', (event) => this.openMoveMenu(event, card));
     if (card.prUrl !== null && !card.prInvalid) {
       const openPr = openButtons.createEl('a', {
         cls: 'aob-open-pr',
@@ -1354,6 +1406,106 @@ export class DashboardView extends ItemView {
     await this.refresh();
   }
 
+  private openMoveMenu(event: MouseEvent, card: BoardCard): void {
+    const menu = new Menu();
+    for (const state of CARD_STATES) {
+      if (state === card.state) continue;
+      menu.addItem((item) => item.setTitle(stateLabel(state)).onClick(() => void this.moveCard(card, state)));
+    }
+    menu.showAtMouseEvent(event);
+  }
+
+  private async moveCard(card: BoardCard, to: CardState): Promise<void> {
+    if (this.moving) return;
+    const plan = planMove(card.path, card.state, to, (path) => this.app.vault.getAbstractFileByPath(path) !== null);
+    if (plan.kind === 'conflict') {
+      new Notice(moveConflictMessage(card.basename, to), 8000);
+      return;
+    }
+    if (plan.kind !== 'move') return;
+
+    const file = this.app.vault.getAbstractFileByPath(card.path);
+    if (!(file instanceof TFile)) {
+      new Notice(moveFailedMessage(card.basename, 'o arquivo não está mais no vault'), 8000);
+      return;
+    }
+    if (plan.flow && !(await this.confirmFlowMove(card, to))) return;
+
+    this.moving = true;
+    try {
+      await this.relocateCardFile(card, file, plan.targetFolder, plan.targetPath, to);
+    } finally {
+      this.moving = false;
+    }
+    await this.refresh();
+  }
+
+  private async confirmFlowMove(card: BoardCard, to: CardState): Promise<boolean> {
+    const choice = await chooseFlowMove(this.app, flowMoveDialog(card.basename, to));
+    if (choice === 'move') return true;
+    if (choice === 'copy') {
+      const command = flowCommand(to, toPosix(this.absoluteVaultPath(card.path)));
+      if (command !== null) await this.copyText(command);
+    }
+    return false;
+  }
+
+  private async relocateCardFile(
+    card: BoardCard,
+    file: TFile,
+    targetFolder: string,
+    targetPath: string,
+    to: CardState,
+  ): Promise<void> {
+    const previousAbsolute = nodePath.resolve(this.absoluteVaultPath(card.path));
+    const activeProjects = this.projectsWithActiveCard(previousAbsolute);
+
+    try {
+      if (this.app.vault.getAbstractFileByPath(targetFolder) === null) {
+        await this.app.vault.createFolder(targetFolder);
+      }
+      await this.app.fileManager.renameFile(file, targetPath);
+    } catch (error) {
+      new Notice(moveFailedMessage(card.basename, describeError(error)), 8000);
+      return;
+    }
+
+    if (this.selectedPath === card.path) this.selectedPath = targetPath;
+    await this.updateMovedFrontmatter(card, file, to);
+    this.relocateActiveCard(activeProjects, previousAbsolute, nodePath.resolve(this.absoluteVaultPath(targetPath)));
+    new Notice(moveDoneMessage(card.basename, to), 4000);
+  }
+
+  private async updateMovedFrontmatter(card: BoardCard, file: TFile, to: CardState): Promise<void> {
+    try {
+      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) =>
+        applyMoveFrontmatter(frontmatter, to, todayIso()),
+      );
+    } catch (error) {
+      new Notice(statusNotUpdatedMessage(card.basename, describeError(error)), 8000);
+    }
+  }
+
+  private projectsWithActiveCard(absoluteCardPath: string): ProjectStatus[] {
+    const home = process.env.USERPROFILE ?? os.homedir();
+    const key = resolveProjectKey(absoluteCardPath);
+    return this.projectStatuses.filter(
+      (status) =>
+        status.currentCardPath !== null &&
+        status.currentCardPath !== '' &&
+        resolveProjectKey(expandHome(status.currentCardPath, home)) === key,
+    );
+  }
+
+  private relocateActiveCard(projects: ProjectStatus[], previousPath: string, newPath: string): void {
+    for (const status of projects) {
+      const outcome = relocateCurrentCard(status.statePath, previousPath, newPath);
+      if (outcome.kind === 'blocked') {
+        new Notice(activeCardPathKeptMessage(status.entry.name, outcome.message), 10000);
+      }
+    }
+  }
+
   private branchOf(card: BoardCard): string {
     const file = this.app.vault.getAbstractFileByPath(card.path);
     if (!(file instanceof TFile)) return '';
@@ -1374,6 +1526,15 @@ export class DashboardView extends ItemView {
     const vaultName = this.app.vault.getName();
     const filePath = vaultRelativePath.replace(/\.md$/i, '');
     return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(filePath)}`;
+  }
+
+  private async copyText(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      new Notice(COPIED_LABEL, 4000);
+    } catch (error) {
+      new Notice(`Não foi possível copiar: ${describeError(error)}\nTexto: ${text}`, 8000);
+    }
   }
 
   private async copyAction(button: HTMLElement, label: string, text: string): Promise<void> {
@@ -1788,6 +1949,56 @@ async function openInSystem(target: string): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     new Notice(`Não foi possível abrir ${target}: ${message}`);
+  }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+type FlowMoveChoice = 'move' | 'copy' | 'cancel';
+
+function chooseFlowMove(app: App, dialog: FlowMoveDialogText): Promise<FlowMoveChoice> {
+  return new Promise((resolve) => {
+    new FlowMoveModal(app, dialog, resolve).open();
+  });
+}
+
+class FlowMoveModal extends Modal {
+  private readonly dialog: FlowMoveDialogText;
+  private readonly resolve: (choice: FlowMoveChoice) => void;
+  private answered = false;
+
+  constructor(app: App, dialog: FlowMoveDialogText, resolve: (choice: FlowMoveChoice) => void) {
+    super(app);
+    this.dialog = dialog;
+    this.resolve = resolve;
+  }
+
+  onOpen(): void {
+    this.titleEl.setText(this.dialog.title);
+    this.contentEl.createEl('p', { text: this.dialog.body });
+
+    const buttons = this.contentEl.createDiv({ cls: 'aob-modal-buttons' });
+    this.addChoice(buttons, 'Cancelar', 'cancel', 'aob-button');
+    this.addChoice(buttons, this.dialog.copyLabel, 'copy', 'aob-button');
+    this.addChoice(buttons, this.dialog.confirmLabel, 'move', 'aob-button is-danger');
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+    if (!this.answered) this.resolve('cancel');
+  }
+
+  private addChoice(parent: HTMLElement, label: string, choice: FlowMoveChoice, cls: string): void {
+    const button = parent.createEl('button', { cls, text: label });
+    button.addEventListener('click', () => this.finish(choice));
+  }
+
+  private finish(choice: FlowMoveChoice): void {
+    this.answered = true;
+    this.resolve(choice);
+    this.close();
   }
 }
 

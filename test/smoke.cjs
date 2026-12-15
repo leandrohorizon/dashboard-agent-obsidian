@@ -861,6 +861,9 @@ async function main() {
   check('card criado aparece no kanban', createdTile !== undefined);
   if (createdTile) {
     createdTile.click();
+    check('tile do kanban é arrastável', createdTile.getAttribute('draggable') === 'true');
+    const moveButton = view.contentEl.querySelector('.aob-move');
+    check('painel do card tem o botão Mover para…', moveButton !== null && moveButton.textContent === 'Mover para…');
     const prLink = view.contentEl.querySelector('a.aob-open-pr');
     check('detalhe do card com PR mostra o link do PR', prLink !== null);
     if (prLink) {

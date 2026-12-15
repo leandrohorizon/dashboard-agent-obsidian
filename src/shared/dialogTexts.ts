@@ -1,3 +1,6 @@
+import { stateLabel } from './labels';
+import type { CardState } from './types';
+
 export const COPIED_LABEL = 'Copiado — cole no agente';
 
 export const COPY_SECTION_HINT = 'Cada botão copia um texto pronto. Cole no seu agente para ele fazer o passo.';
@@ -41,3 +44,46 @@ export function clearActiveCardDialog(projectName: string, currentCardName: stri
 }
 
 export const CLEAR_ACTIVE_CARD_BUTTON = 'Tirar card ativo';
+
+export const MOVE_MENU_BUTTON = 'Mover para…';
+
+export interface FlowMoveDialogText extends DialogText {
+  copyLabel: string;
+}
+
+const SKIPPED_FLOW_WORK: Partial<Record<CardState, string>> = {
+  '2.in_progress': 'o comando de iniciar também cria a branch de trabalho no projeto',
+  '3.in_review': 'o comando de revisão também envia o código (push) e abre o PR',
+  '4.done':
+    'o comando de concluir também confere se o PR entrou (merge), faz a verificação depois da publicação e guarda o aprendizado na memória',
+};
+
+export function flowMoveDialog(cardName: string, to: CardState): FlowMoveDialogText {
+  const skipped = SKIPPED_FLOW_WORK[to] ?? 'o comando do fluxo faz outros passos além de mover';
+  return {
+    title: `Mover "${cardName}" para ${stateLabel(to)}?`,
+    body: `Aqui o card só muda de coluna. Pelo agente, ${skipped}. Isso não será feito.`,
+    confirmLabel: 'Mover mesmo assim',
+    copyLabel: 'Copiar o comando',
+  };
+}
+
+export function moveConflictMessage(cardName: string, to: CardState): string {
+  return `Não foi possível mover: já existe um card "${cardName}" em ${stateLabel(to)}.`;
+}
+
+export function moveDoneMessage(cardName: string, to: CardState): string {
+  return `"${cardName}" movido para ${stateLabel(to)}.`;
+}
+
+export function moveFailedMessage(cardName: string, reason: string): string {
+  return `Não foi possível mover "${cardName}": ${reason}`;
+}
+
+export function statusNotUpdatedMessage(cardName: string, reason: string): string {
+  return `"${cardName}" mudou de coluna, mas o status do card não foi atualizado: ${reason}`;
+}
+
+export function activeCardPathKeptMessage(projectName: string, reason: string): string {
+  return `${projectName}: o card ativo foi movido, mas o projeto ficou com o caminho antigo (${reason}). Ative o card de novo neste projeto.`;
+}
