@@ -36,6 +36,7 @@ global.window = window;
 global.document = window.document;
 global.Element = window.Element;
 global.HTMLElement = window.HTMLElement;
+global.HTMLInputElement = window.HTMLInputElement;
 global.Node = window.Node;
 global.navigator = window.navigator;
 global.Event = window.Event;
@@ -93,6 +94,9 @@ proto.removeClass = function removeClass(...values) {
     for (const cls of String(value).split(/\s+/).filter(Boolean)) this.classList.remove(cls);
   }
 };
+proto.toggleClass = function toggleClass(cls, value) {
+  this.classList.toggle(cls, value);
+};
 proto.setText = function setText(text) {
   this.textContent = text;
 };
@@ -148,6 +152,9 @@ class ItemView {
   }
   registerEvent(reference) {
     return reference;
+  }
+  registerDomEvent(target, type, handler) {
+    target.addEventListener(type, handler);
   }
 }
 
@@ -571,7 +578,7 @@ async function main() {
   listTab.click();
   equal('lista mostra os mesmos cards', view.contentEl.querySelectorAll('.aob-table tbody tr').length, kanbanBefore);
 
-  const searchBox = () => view.contentEl.querySelector('.aob-filters input[type="search"]');
+  const searchBox = () => view.contentEl.querySelector('.aob-filters input.aob-search');
   const rowCount = () => view.contentEl.querySelectorAll('.aob-table tbody tr').length;
   const flushSearch = () => new Promise((resolve) => window.setTimeout(resolve, 260));
   const typeSearch = (input, value) => {
@@ -613,11 +620,44 @@ async function main() {
   typeSearch(searchInput, 'memoria');
   await flushSearch();
 
-  const stateChip = [...view.contentEl.querySelectorAll('.aob-chip')].find(
-    (element) => element.textContent.replace(/^✓ /, '') === '1.not_started',
+  const anchorFor = (key) => view.contentEl.querySelector(`.aob-filter-anchor[data-filter="${key}"]`);
+  const filterButton = (key) => anchorFor(key)?.querySelector('.aob-filter-button') ?? null;
+  const popoverFor = (key) => anchorFor(key)?.querySelector('.aob-popover') ?? null;
+  const openFilter = (key) => {
+    if (popoverFor(key) === null) filterButton(key).click();
+    return popoverFor(key);
+  };
+  const pressEscape = () => document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  const setChecked = (box, checked) => {
+    if (box.checked === checked) return;
+    box.checked = checked;
+    box.dispatchEvent(new window.Event('change'));
+  };
+  const setStateShown = (state, shown) => {
+    const box = openFilter('states').querySelector(`input[data-state="${state}"]`);
+    if (box) setChecked(box, shown);
+  };
+  const setOperator = (key, operator) => {
+    const select = openFilter(key).querySelector('.aob-popover-operator');
+    select.value = operator;
+    select.dispatchEvent(new window.Event('change'));
+  };
+  const valueBoxes = (key) => [...openFilter(key).querySelectorAll('.aob-popover-list input[type="checkbox"]')];
+  const clearFilter = (key) => openFilter(key).querySelector('.aob-popover-clear').click();
+
+  equal(
+    'barra tem um botão por filtro (projeto, feature, tipo, owner, estados)',
+    view.contentEl.querySelectorAll('.aob-filters .aob-filter-button').length,
+    5,
   );
-  stateChip.click();
+  check('valores dos filtros não ficam expostos na barra', view.contentEl.querySelectorAll('.aob-filters .aob-tag, .aob-filters .aob-chip').length === 0);
+  equal('botão de projeto inativo mostra só o nome', filterButton('project').textContent, 'Projeto');
+  equal('estados começam todos marcados', filterButton('states').textContent, 'Estados: todos');
+
+  setStateShown('1.not_started', false);
   equal('busca preservada ao mexer no filtro de estado', searchBox().value, 'memoria');
+  check('popover de estados continua aberto depois do clique', popoverFor('states') !== null);
+  check('botão de estados conta os marcados', /^Estados: \d+ de \d+$/.test(filterButton('states').textContent), filterButton('states').textContent);
   const statesAfterChip = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
     (row) => row.children[2].textContent,
   );
@@ -626,21 +666,40 @@ async function main() {
     statesAfterChip.every((state) => state !== '1.not_started'),
     JSON.stringify(statesAfterChip),
   );
-  [...view.contentEl.querySelectorAll('.aob-chip')]
-    .find((element) => element.textContent.replace(/^✓ /, '') === '1.not_started')
-    .click();
+  setStateShown('1.not_started', true);
+  pressEscape();
+  check('Escape fecha o popover', popoverFor('states') === null);
 
-  const selectFor = (label) => {
-    const field = [...view.contentEl.querySelectorAll('.aob-field')].find(
-      (element) => element.querySelector('.aob-field-label')?.textContent === label,
-    );
-    return field ? field.querySelector('select') : null;
-  };
+  const projectPopover = openFilter('project');
+  check('popover de projeto abre', projectPopover !== null);
+  const popoverSearch = projectPopover.querySelector('.aob-popover-search');
+  const allProjectValues = valueBoxes('project').length;
+  check('popover lista os projetos', allProjectValues > 0, `${allProjectValues}`);
+  popoverSearch.focus();
+  popoverSearch.value = 'zzzz';
+  popoverSearch.dispatchEvent(new window.Event('input'));
+  equal('busca do popover filtra a lista', valueBoxes('project').length, 0);
+  check('busca do popover mantém o foco', document.activeElement === popoverSearch);
+  popoverSearch.value = '';
+  popoverSearch.dispatchEvent(new window.Event('input'));
+  equal('limpar a busca do popover restaura a lista', valueBoxes('project').length, allProjectValues);
 
-  const projectSelect = selectFor('Projeto');
-  check('filtro de projeto existe', projectSelect !== null);
-  projectSelect.value = 'isEmpty';
-  projectSelect.dispatchEvent(new window.Event('change'));
+  const firstProject = valueBoxes('project')[0];
+  setChecked(firstProject, true);
+  check('popover continua aberto ao marcar um valor', popoverFor('project') !== null);
+  check('busca do popover não é recriada ao marcar', popoverFor('project').querySelector('.aob-popover-search') === popoverSearch);
+  check('botão de projeto fica destacado', filterButton('project').classList.contains('is-active'));
+  check('botão de projeto resume o valor', /^Projeto: /.test(filterButton('project').textContent), filterButton('project').textContent);
+  if (valueBoxes('project').length > 1) {
+    setChecked(valueBoxes('project')[1], true);
+    equal('botão de projeto conta os selecionados', filterButton('project').textContent, 'Projeto: 2 selecionados');
+  }
+  clearFilter('project');
+  equal('Limpar zera o filtro de projeto', filterButton('project').textContent, 'Projeto');
+
+  setOperator('project', 'isEmpty');
+  check('Está vazio esconde a lista de valores', popoverFor('project').querySelector('.aob-popover-list').classList.contains('aob-hidden'));
+  equal('botão de projeto mostra está vazio', filterButton('project').textContent, 'Projeto: está vazio');
   equal('busca preservada ao mexer no filtro de projeto', searchBox().value, 'memoria');
   const projectsAfterFilter = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
     (row) => row.children[1].textContent,
@@ -650,8 +709,30 @@ async function main() {
     projectsAfterFilter.every((project) => project === '—'),
     JSON.stringify(projectsAfterFilter),
   );
-  selectFor('Projeto').value = 'contains';
-  selectFor('Projeto').dispatchEvent(new window.Event('change'));
+  setOperator('project', 'contains');
+  document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  check('clicar fora fecha o popover', popoverFor('project') === null);
+
+  const featureSearch = openFilter('feature').querySelector('.aob-popover-search');
+  featureSearch.focus();
+  featureSearch.value = 'lo';
+  featureSearch.dispatchEvent(new window.Event('input'));
+  await view.refresh();
+  const featureSearchAfter = popoverFor('feature')?.querySelector('.aob-popover-search') ?? null;
+  check('popover continua aberto depois de atualizar o board', featureSearchAfter !== null);
+  check(
+    'busca do popover mantém texto e foco depois de atualizar o board',
+    featureSearchAfter !== null && featureSearchAfter.value === 'lo' && document.activeElement === featureSearchAfter,
+  );
+  pressEscape();
+  check('Escape devolve o foco ao botão do filtro', document.activeElement === filterButton('feature'));
+
+  const selectFor = (label) => {
+    const field = [...view.contentEl.querySelectorAll('.aob-field')].find(
+      (element) => element.querySelector('.aob-field-label')?.textContent === label,
+    );
+    return field ? field.querySelector('select') : null;
+  };
 
   const sortSelect = selectFor('Ordenar por');
   check('filtro de ordenação existe', sortSelect !== null);
@@ -702,16 +783,17 @@ async function main() {
     !/\d+\/\d+ pendentes/.test(view.contentEl.textContent),
   );
   const otherStates = stateFolders.filter((state) => state !== '2.in_progress');
-  for (const state of otherStates) {
-    const chip = [...view.contentEl.querySelectorAll('.aob-chip')].find(
-      (element) => element.textContent.replace(/^✓ /, '') === state,
-    );
-    if (chip) chip.click();
-  }
+  for (const state of otherStates) setStateShown(state, false);
+  pressEscape();
   equal(
-    'colunas vazias são minimizadas',
-    view.contentEl.querySelectorAll('.aob-column.is-empty').length,
-    otherStates.length,
+    'botão de estados mostra quantos estão marcados',
+    filterButton('states').textContent,
+    `Estados: 1 de ${stateFolders.length}`,
+  );
+  equal(
+    'estados desmarcados somem do kanban',
+    view.contentEl.querySelectorAll('.aob-column').length,
+    1,
   );
   equal(
     'coluna com cards continua aberta',
@@ -812,26 +894,21 @@ async function main() {
     (button) => button.textContent === 'Kanban',
   );
   if (kanbanTab && !kanbanTab.classList.contains('is-active')) kanbanTab.click();
-  for (;;) {
-    const inactive = [...view.contentEl.querySelectorAll('.aob-chip')].find(
-      (chip) => !chip.classList.contains('is-active'),
-    );
-    if (inactive === undefined) break;
-    inactive.click();
-  }
-
-  const baseTilesBeforeStates = view.contentEl.querySelectorAll('.aob-card').length;
-
-  const stateActions = [...view.contentEl.querySelectorAll('.aob-states-action')].map(
-    (button) => button.textContent,
-  );
-  check('ações de estado existem', stateActions.includes('todos') && stateActions.includes('nenhum'), JSON.stringify(stateActions));
-
   const clickStateAction = (label) => {
-    [...view.contentEl.querySelectorAll('.aob-states-action')]
+    [...openFilter('states').querySelectorAll('.aob-states-action')]
       .find((button) => button.textContent === label)
       .click();
   };
+
+  clickStateAction('todos');
+  equal('todos marca todos os estados', filterButton('states').textContent, 'Estados: todos');
+
+  const baseTilesBeforeStates = view.contentEl.querySelectorAll('.aob-card').length;
+
+  const stateActions = [...openFilter('states').querySelectorAll('.aob-states-action')].map(
+    (button) => button.textContent,
+  );
+  check('ações de estado existem', stateActions.includes('todos') && stateActions.includes('nenhum'), JSON.stringify(stateActions));
 
   clickStateAction('nenhum');
   check(
@@ -848,17 +925,13 @@ async function main() {
     baseTilesBeforeStates,
   );
 
-  const chooseFilter = (label, value) => {
-    const select = selectFor(label);
-    select.value = value;
-    select.dispatchEvent(new window.Event('change'));
-  };
+  pressEscape();
 
-  const workTypeSelect = selectFor('Tipo');
-  const ownerSelect = selectFor('Owner');
-  check('filtros de tipo e owner existem', workTypeSelect !== null && ownerSelect !== null);
-  if (workTypeSelect !== null && ownerSelect !== null) {
-    const workTypeOptions = [...workTypeSelect.options].map((option) => option.value);
+  const boxFor = (key, value) => valueBoxes(key).find((box) => box.getAttribute('data-value') === value);
+
+  check('filtros de tipo e owner existem', filterButton('workType') !== null && filterButton('owner') !== null);
+  if (filterButton('workType') !== null && filterButton('owner') !== null) {
+    const workTypeOptions = valueBoxes('workType').map((box) => box.getAttribute('data-value'));
     check(
       'filtro de tipo lista os cinco work_types',
       ['implementation', 'report', 'investigation', 'experiment', 'epic'].every((value) => workTypeOptions.includes(value)),
@@ -866,30 +939,34 @@ async function main() {
     );
     const tilesWithAnyType = view.contentEl.querySelectorAll('.aob-card').length;
     const otherTypeTiles = view.contentEl.querySelectorAll('.aob-card .aob-work-type').length;
-    chooseFilter('Tipo', 'implementation');
+    setChecked(boxFor('workType', 'implementation'), true);
+    equal('botão de tipo resume o valor', filterButton('workType').textContent, 'Tipo: implementation');
     equal(
       'filtrar por implementation esconde os cards de outros tipos',
       JSON.stringify([view.contentEl.querySelectorAll('.aob-card').length, view.contentEl.querySelectorAll('.aob-card .aob-work-type').length]),
       JSON.stringify([tilesWithAnyType - otherTypeTiles, 0]),
     );
-    chooseFilter('Tipo', '');
+    clearFilter('workType');
     equal('limpar o filtro de tipo restaura o kanban', view.contentEl.querySelectorAll('.aob-card').length, tilesWithAnyType);
+    pressEscape();
 
-    const ownerOptions = [...ownerSelect.options].map((option) => option.value);
-    check('filtro de owner tem a opção sem owner', ownerOptions.includes('__none__'), JSON.stringify(ownerOptions));
-    const someOwner = ownerOptions.find((value) => value !== '' && value !== '__none__');
+    const ownerOptions = valueBoxes('owner').map((box) => box.getAttribute('data-value'));
+    const someOwner = ownerOptions[0];
     if (someOwner !== undefined) {
-      chooseFilter('Owner', someOwner);
+      setChecked(boxFor('owner', someOwner), true);
       const filteredByOwner = view.contentEl.querySelectorAll('.aob-card').length;
-      chooseFilter('Owner', '__none__');
+      clearFilter('owner');
+      setOperator('owner', 'isEmpty');
+      equal('owner sem valor vira Está vazio', filterButton('owner').textContent, 'Owner: está vazio');
       const withoutOwner = view.contentEl.querySelectorAll('.aob-card').length;
-      chooseFilter('Owner', '');
+      clearFilter('owner');
       check(
         'filtrar por owner reduz o kanban',
         filteredByOwner > 0 && filteredByOwner < tilesWithAnyType && withoutOwner < tilesWithAnyType,
         JSON.stringify([someOwner, filteredByOwner, withoutOwner, tilesWithAnyType]),
       );
     }
+    pressEscape();
   }
 
   const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]')];
@@ -931,7 +1008,7 @@ async function main() {
     baseTiles + syntheticFiles.length,
   );
 
-  const perfInput = view.contentEl.querySelector('.aob-filters input[type="search"]');
+  const perfInput = view.contentEl.querySelector('.aob-filters input.aob-search');
   const startedAt = Date.now();
   perfInput.focus();
   perfInput.value = 'card sintetico 42';

@@ -37,8 +37,11 @@ import {
   hasActiveRules,
   parseFilterRules,
   setRuleOperator,
-  tagColorIndex,
   toggleRuleValue,
+  legacyRule,
+  ruleSummary,
+  searchOptions,
+  statesSummary,
   matchesRule,
   emptyResultKind,
   EMPTY_RESULT_MESSAGES,
@@ -951,8 +954,6 @@ equal('projeto Está vazio acha o card sem projeto', names(applyFilterRules(allF
 equal('marcar valor acrescenta', toggleRuleValue(featureRule('contains', ['login']), 'pagamento').values, ['login', 'pagamento']);
 equal('marcar de novo remove', toggleRuleValue(featureRule('contains', ['login']), 'login').values, []);
 equal('trocar operador preserva os valores', setRuleOperator(featureRule('contains', ['login']), 'notContains').values, ['login']);
-equal('cor da etiqueta é estável', tagColorIndex('login') === tagColorIndex('login'), true);
-equal('cor da etiqueta fica na paleta', [...'abcdefghijk'].every((letter) => tagColorIndex(letter) >= 0 && tagColorIndex(letter) < 8), true);
 
 const persisted = parseFilterRules(JSON.parse(JSON.stringify(combined)));
 equal('regras salvas voltam iguais', persisted, combined);
@@ -970,9 +971,75 @@ equal(
 );
 equal(
   'campo desconhecido é ignorado',
-  parseFilterRules({ owner: { operator: 'contains', values: ['x'] } }),
+  parseFilterRules({ prioridade: { operator: 'contains', values: ['x'] } }),
   emptyFilterRules(),
 );
+equal(
+  'data.json só com projeto e feature ganha tipo e owner vazios',
+  parseFilterRules({ project: { operator: 'contains', values: ['a'] }, feature: { operator: 'isEmpty', values: [] } }),
+  {
+    ...emptyFilterRules(),
+    project: { field: 'project', operator: 'contains', values: ['a'] },
+    feature: { field: 'feature', operator: 'isEmpty', values: [] },
+  },
+);
+equal('tipo antigo vira regra Contém', parseFilterRules({ workType: 'report' }).workType, {
+  field: 'workType',
+  operator: 'contains',
+  values: ['report'],
+});
+equal('owner antigo vira regra Contém', parseFilterRules({ owner: 'ana' }).owner, {
+  field: 'owner',
+  operator: 'contains',
+  values: ['ana'],
+});
+equal('owner antigo "sem owner" vira Está vazio', parseFilterRules({ owner: '__none__' }).owner, {
+  field: 'owner',
+  operator: 'isEmpty',
+  values: [],
+});
+equal('tipo antigo "todos" vira regra inativa', parseFilterRules({ workType: '' }).workType, emptyFilterRules().workType);
+equal('legacyRule apara espaços', legacyRule('owner', '  bia ').values, ['bia']);
+equal('regras de tipo e owner sobrevivem ao salvar', parseFilterRules(JSON.parse(JSON.stringify({
+  ...emptyFilterRules(),
+  workType: { field: 'workType', operator: 'notContains', values: ['epic'] },
+  owner: { field: 'owner', operator: 'isNotEmpty', values: [] },
+}))).owner.operator, 'isNotEmpty');
+
+const typedCard = (name: string, workType: string, owner: string | null): BoardCard =>
+  ({ basename: name, repo: null, feature: null, workType, owner }) as BoardCard;
+const typedCards = [typedCard('a', 'implementation', 'ana'), typedCard('b', 'report', null), typedCard('c', 'epic', 'bia')];
+equal('tipo Contém filtra pelo work_type', names(applyFilterRules(typedCards, { ...emptyFilterRules(), workType: { field: 'workType', operator: 'contains', values: ['report', 'epic'] } })), 'bc');
+equal('owner Está vazio acha o card sem owner', names(applyFilterRules(typedCards, { ...emptyFilterRules(), owner: { field: 'owner', operator: 'isEmpty', values: [] } })), 'b');
+equal('owner Não contém mantém quem não tem owner', names(applyFilterRules(typedCards, { ...emptyFilterRules(), owner: { field: 'owner', operator: 'notContains', values: ['ana'] } })), 'bc');
+
+const projectRule = (operator: FilterRule['operator'], values: string[] = []): FilterRule => ({ field: 'project', operator, values });
+equal('resumo inativo mostra só o nome do campo', ruleSummary(projectRule('contains')), 'Projeto');
+equal('resumo com um valor mostra o valor', ruleSummary(projectRule('contains', ['agent_obsidian'])), 'Projeto: agent_obsidian');
+equal('resumo usa o rótulo do valor', ruleSummary(projectRule('contains', ['github.com/org/alpha']), () => 'alpha'), 'Projeto: alpha');
+equal('resumo com vários valores conta os selecionados', ruleSummary(projectRule('contains', ['a', 'b'])), 'Projeto: 2 selecionados');
+equal('resumo de Não contém com um valor', ruleSummary(projectRule('notContains', ['a'])), 'Projeto: exceto a');
+equal('resumo de Não contém com vários valores', ruleSummary(projectRule('notContains', ['a', 'b', 'c'])), 'Projeto: exceto 3 selecionados');
+equal('resumo de Está vazio', ruleSummary(projectRule('isEmpty', ['a'])), 'Projeto: está vazio');
+equal('resumo de Não está vazio', ruleSummary(projectRule('isNotEmpty')), 'Projeto: não está vazio');
+equal('resumo de owner vazio', ruleSummary({ field: 'owner', operator: 'isEmpty', values: [] }), 'Owner: está vazio');
+equal('resumo de tipo', ruleSummary({ field: 'workType', operator: 'contains', values: ['report'] }), 'Tipo: report');
+
+const popoverOptions = [
+  { value: 'github.com/org/agent_obsidian', label: 'agent_obsidian' },
+  { value: 'github.com/org/coffer', label: 'coffer' },
+  { value: 'notificação', label: 'notificação' },
+];
+equal('busca vazia mostra tudo', searchOptions(popoverOptions, '  ').length, 3);
+equal('busca ignora maiúsculas', searchOptions(popoverOptions, 'COF').map((option) => option.label), ['coffer']);
+equal('busca ignora acentos', searchOptions(popoverOptions, 'notificacao').map((option) => option.label), ['notificação']);
+equal('busca também casa o valor completo', searchOptions(popoverOptions, 'org/agent').map((option) => option.label), ['agent_obsidian']);
+equal('busca sem correspondência fica vazia', searchOptions(popoverOptions, 'zzz'), []);
+
+equal('todos os estados marcados', statesSummary(6, 6), 'Estados: todos');
+equal('parte dos estados marcados', statesSummary(6, 3), 'Estados: 3 de 6');
+equal('nenhum estado marcado', statesSummary(6, 0), 'Estados: nenhum');
+equal('estados conta só as pastas existentes', statesSummary(4, shownStates(['0.backlog', '1.not_started', '2.in_progress', '4.done'], new Set(['0.backlog', '3.in_review'])).length), 'Estados: 1 de 4');
 
 
 equal('nenhum estado marcado avisa mesmo com cards', emptyResultKind(0, 5), 'no-states');
