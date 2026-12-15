@@ -529,3 +529,13 @@
 .aob-tag-5 { --aob-tag-hue: 180; }
 .aob-tag-6 { --aob-tag-hue: 55; }
 .aob-tag-7 { --aob-tag-hue: 330; }
+
+.aob-chip:not(.is-active) {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+.aob-empty .aob-reset-filters {
+  display: block;
+  margin: 8px auto 0;
+}

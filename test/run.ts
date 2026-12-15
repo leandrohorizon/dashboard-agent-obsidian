@@ -40,6 +40,9 @@ import {
   tagColorIndex,
   toggleRuleValue,
   matchesRule,
+  emptyResultKind,
+  EMPTY_RESULT_MESSAGES,
+  shownStates,
   type FilterRule,
 } from '../src/shared/filters';
 import { parseCardRefs } from '../src/shared/cardRefs';
@@ -970,6 +973,19 @@ equal(
   parseFilterRules({ owner: { operator: 'contains', values: ['x'] } }),
   emptyFilterRules(),
 );
+
+
+equal('nenhum estado marcado avisa mesmo com cards', emptyResultKind(0, 5), 'no-states');
+equal('nenhum estado marcado avisa sem cards', emptyResultKind(0, 0), 'no-states');
+equal('busca sem resultado mostra o aviso de nenhum card', emptyResultKind(3, 0), 'no-match');
+equal('resultado com cards não mostra aviso', emptyResultKind(3, 2), null);
+check('mensagem de busca sem resultado diz nenhum card encontrado', EMPTY_RESULT_MESSAGES['no-match'].includes('nenhum card encontrado'));
+check('mensagem de nenhum estado continua a decisão registrada', EMPTY_RESULT_MESSAGES['no-states'].startsWith('nenhum estado selecionado'));
+const allStatesList = ['0.backlog', '1.not_started', '2.in_progress'] as const;
+equal('estado desligado some das colunas do Kanban', shownStates(allStatesList, new Set(['0.backlog', '2.in_progress'])), ['0.backlog', '2.in_progress']);
+equal('colunas seguem a ordem do board, não a do clique', shownStates(allStatesList, new Set(['2.in_progress', '0.backlog'])), ['0.backlog', '2.in_progress']);
+equal('sem estado marcado não há colunas', shownStates(allStatesList, new Set()), []);
+equal('todos os estados marcados mostram todas as colunas', shownStates(allStatesList, new Set(allStatesList)), [...allStatesList]);
 
 const total = passed + failures.length;
 if (failures.length > 0) {

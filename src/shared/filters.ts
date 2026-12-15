@@ -104,3 +104,19 @@ export function parseFilterRules(raw: unknown): FilterRules {
   }
   return rules;
 }
+
+export type EmptyResultKind = 'no-states' | 'no-match' | null;
+
+export function emptyResultKind(selectedStateCount: number, visibleCardCount: number): EmptyResultKind {
+  if (selectedStateCount === 0) return 'no-states';
+  return visibleCardCount === 0 ? 'no-match' : null;
+}
+
+export const EMPTY_RESULT_MESSAGES: Record<Exclude<EmptyResultKind, null>, string> = {
+  'no-states': 'nenhum estado selecionado — use "todos" ou clique em um estado',
+  'no-match': 'nenhum card encontrado com esses filtros',
+};
+
+export function shownStates<State extends string>(existing: readonly State[], selected: ReadonlySet<State>): State[] {
+  return existing.filter((state) => selected.has(state));
+}

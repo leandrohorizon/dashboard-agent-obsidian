@@ -24,8 +24,13 @@ import {
   FIELD_LABELS,
   FILTER_FIELDS,
   FILTER_OPERATORS,
+  EMPTY_RESULT_MESSAGES,
   OPERATOR_LABELS,
   applyFilterRules,
+  emptyFilterRules,
+  emptyResultKind,
+  hasActiveRules,
+  shownStates,
   operatorNeedsValues,
   setRuleOperator,
   tagColorIndex,
@@ -448,25 +453,28 @@ export class DashboardView extends ItemView {
     });
 
     const states = bar.createDiv({ cls: 'aob-states' });
+    states.createSpan({ cls: 'aob-field-label', text: 'Mostrar estados' });
 
     const allStates = states.createEl('button', { cls: 'aob-states-action', text: 'todos' });
-    allStates.setAttribute('aria-label', 'Selecionar todos os estados');
+    allStates.setAttribute('aria-label', 'Mostrar todos os estados');
     allStates.addEventListener('click', () => this.selectAllStates());
 
     for (const state of this.scan.existingStates) {
+      const shown = this.filterStates.has(state);
       const chip = states.createEl('button', {
-        cls: this.filterStates.has(state) ? 'aob-chip is-active' : 'aob-chip',
-        text: state,
+        cls: shown ? 'aob-chip is-active' : 'aob-chip',
+        text: shown ? `✓ ${state}` : state,
+        attr: { 'aria-pressed': String(shown), title: shown ? 'visível — clique para esconder' : 'escondido — clique para mostrar' },
       });
       chip.addEventListener('click', () => {
-        if (this.filterStates.has(state)) this.filterStates.delete(state);
+        if (shown) this.filterStates.delete(state);
         else this.filterStates.add(state);
         this.render();
       });
     }
 
-    const noStates = states.createEl('button', { cls: 'aob-states-action', text: 'limpar' });
-    noStates.setAttribute('aria-label', 'Limpar a seleção de estados');
+    const noStates = states.createEl('button', { cls: 'aob-states-action', text: 'nenhum' });
+    noStates.setAttribute('aria-label', 'Esconder todos os estados');
     noStates.addEventListener('click', () => this.clearStateFilter());
 
     this.renderSelect(bar, 'Ordenar por', (Object.keys(SORT_LABELS) as SortField[]).map((field) => ({
@@ -572,6 +580,37 @@ export class DashboardView extends ItemView {
     this.textFilterHandle = null;
   }
 
+  private renderEmptyResult(parent: HTMLElement, visibleCardCount: number): boolean {
+    const kind = emptyResultKind(this.filterStates.size, visibleCardCount);
+    if (kind === null) return false;
+    const box = parent.createDiv({ cls: 'aob-empty', text: EMPTY_RESULT_MESSAGES[kind] });
+    if (kind === 'no-match' && this.hasNarrowingFilters()) {
+      const reset = box.createEl('button', { cls: 'aob-button aob-reset-filters', text: 'limpar filtros' });
+      reset.addEventListener('click', () => this.resetFilters());
+    }
+    return true;
+  }
+
+  private hasNarrowingFilters(): boolean {
+    if (this.scan === null) return false;
+    return (
+      hasActiveRules(this.host.settings.filters) ||
+      this.filterText.trim() !== '' ||
+      this.filterSince !== '' ||
+      this.filterStates.size < this.scan.existingStates.length
+    );
+  }
+
+  private resetFilters(): void {
+    if (this.scan === null) return;
+    this.host.settings.filters = emptyFilterRules();
+    void this.host.saveFilters();
+    this.filterText = '';
+    this.filterSince = '';
+    this.filterStates = new Set(this.scan.existingStates);
+    this.render();
+  }
+
   private selectAllStates(): void {
     if (this.scan === null) return;
     this.filterStates = new Set(this.scan.existingStates);
@@ -660,17 +699,11 @@ export class DashboardView extends ItemView {
     if (this.scan === null) return;
     const cards = this.visibleCards();
 
-    if (this.filterStates.size === 0) {
-      parent.createDiv({
-        cls: 'aob-empty',
-        text: 'nenhum estado selecionado — use "todos" ou clique em um estado',
-      });
-      return;
-    }
+    if (this.renderEmptyResult(parent, cards.length)) return;
 
     const board = parent.createDiv({ cls: 'aob-kanban' });
 
-    for (const state of this.scan.existingStates) {
+    for (const state of shownStates(this.scan.existingStates, this.filterStates)) {
       const column = board.createDiv({ cls: 'aob-column' });
       const inColumn = cards.filter((card) => card.state === state);
       const header = column.createDiv({ cls: 'aob-column-header' });
@@ -765,13 +798,7 @@ export class DashboardView extends ItemView {
       });
     }
 
-    if (cards.length === 0) {
-      const text =
-        this.filterStates.size === 0
-          ? 'nenhum estado selecionado — use "todos" ou clique em um estado'
-          : 'nenhum card com esses filtros';
-      parent.createDiv({ cls: 'aob-empty', text });
-    }
+    this.renderEmptyResult(parent, cards.length);
   }
 
   private renderDetail(parent: HTMLElement): void {

@@ -614,7 +614,7 @@ async function main() {
   await flushSearch();
 
   const stateChip = [...view.contentEl.querySelectorAll('.aob-chip')].find(
-    (element) => element.textContent === '1.not_started',
+    (element) => element.textContent.replace(/^✓ /, '') === '1.not_started',
   );
   stateChip.click();
   equal('busca preservada ao mexer no filtro de estado', searchBox().value, 'memoria');
@@ -627,7 +627,7 @@ async function main() {
     JSON.stringify(statesAfterChip),
   );
   [...view.contentEl.querySelectorAll('.aob-chip')]
-    .find((element) => element.textContent === '1.not_started')
+    .find((element) => element.textContent.replace(/^✓ /, '') === '1.not_started')
     .click();
 
   const selectFor = (label) => {
@@ -704,7 +704,7 @@ async function main() {
   const otherStates = stateFolders.filter((state) => state !== '2.in_progress');
   for (const state of otherStates) {
     const chip = [...view.contentEl.querySelectorAll('.aob-chip')].find(
-      (element) => element.textContent === state,
+      (element) => element.textContent.replace(/^✓ /, '') === state,
     );
     if (chip) chip.click();
   }
@@ -825,7 +825,7 @@ async function main() {
   const stateActions = [...view.contentEl.querySelectorAll('.aob-states-action')].map(
     (button) => button.textContent,
   );
-  check('ações de estado existem', stateActions.includes('todos') && stateActions.includes('limpar'), JSON.stringify(stateActions));
+  check('ações de estado existem', stateActions.includes('todos') && stateActions.includes('nenhum'), JSON.stringify(stateActions));
 
   const clickStateAction = (label) => {
     [...view.contentEl.querySelectorAll('.aob-states-action')]
@@ -833,9 +833,9 @@ async function main() {
       .click();
   };
 
-  clickStateAction('limpar');
+  clickStateAction('nenhum');
   check(
-    'limpar estados esvazia o kanban com aviso',
+    'nenhum esvazia o kanban com aviso',
     view.contentEl.querySelectorAll('.aob-card').length === 0 &&
       view.contentEl.textContent.includes('nenhum estado selecionado'),
     `${view.contentEl.querySelectorAll('.aob-card').length}`,
