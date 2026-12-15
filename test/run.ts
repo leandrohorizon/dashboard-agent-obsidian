@@ -61,6 +61,7 @@ import {
 import { WORK_TYPES } from '../src/shared/cardTemplate';
 import { WORK_TYPE_COLORS, isWorkType, parseWorkType, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
 import { parseCardRefs } from '../src/shared/cardRefs';
+import { applyMoveFrontmatter, flowCommand, isFlowState, moveTargetPath, planMove } from '../src/shared/cardMove';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
 import {
@@ -1199,6 +1200,65 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
     nodePath.join(VAULT, 'condensed memory', 'projects', 'notification_listener.md'),
   );
   nodeFs.rmSync(memoryDir, { recursive: true, force: true });
+}
+
+{
+  const nothingExists = (): boolean => false;
+  equal(
+    'destino preserva a subpasta de projeto',
+    moveTargetPath('board/1.not_started/proj/Card.md', '2.in_progress'),
+    'board/2.in_progress/proj/Card.md',
+  );
+  equal('destino sem subpasta', moveTargetPath('board/0.backlog/Card.md', '5.archived'), 'board/5.archived/Card.md');
+  equal('caminho fora do board não move', moveTargetPath('notas/0.backlog/Card.md', '4.done'), null);
+  equal('pasta de estado desconhecida não move', moveTargetPath('board/9.outro/Card.md', '4.done'), null);
+  equal('profundidade além da subpasta não move', moveTargetPath('board/0.backlog/a/b/Card.md', '4.done'), null);
+
+  equal(
+    'plano de movimento com subpasta',
+    planMove('board/1.not_started/proj/Card.md', '1.not_started', '3.in_review', nothingExists),
+    { kind: 'move', targetPath: 'board/3.in_review/proj/Card.md', targetFolder: 'board/3.in_review/proj', flow: true },
+  );
+  equal(
+    'arquivar não é movimento de fluxo',
+    planMove('board/2.in_progress/Card.md', '2.in_progress', '5.archived', nothingExists),
+    { kind: 'move', targetPath: 'board/5.archived/Card.md', targetFolder: 'board/5.archived', flow: false },
+  );
+  equal('mesma coluna não faz nada', planMove('board/0.backlog/Card.md', '0.backlog', '0.backlog', nothingExists).kind, 'same');
+  equal(
+    'conflito de nome no destino é recusado',
+    planMove('board/0.backlog/proj/Card.md', '0.backlog', '1.not_started', (path) => path === 'board/1.not_started/proj/Card.md'),
+    { kind: 'conflict', targetPath: 'board/1.not_started/proj/Card.md' },
+  );
+  equal(
+    'fluxo: só em andamento, em revisão e concluído',
+    CARD_STATES.filter((state) => isFlowState(state)),
+    ['2.in_progress', '3.in_review', '4.done'],
+  );
+
+  const started: Record<string, unknown> = { status: ['Not Started'], started: null, reviewed: '' };
+  applyMoveFrontmatter(started, '2.in_progress', '2026-12-15');
+  equal('status do destino em lista', started.status, ['In Progress']);
+  equal('data de início preenchida quando vazia', started.started, '2026-12-15');
+  equal('outras datas intocadas', started.reviewed, '');
+
+  const reviewed: Record<string, unknown> = { status: 'In Progress', reviewed: '2026-01-02' };
+  applyMoveFrontmatter(reviewed, '3.in_review', '2026-12-15');
+  equal('data existente é preservada', reviewed.reviewed, '2026-01-02');
+  equal('status de revisão', reviewed.status, ['In Review']);
+
+  const completed: Record<string, unknown> = {};
+  applyMoveFrontmatter(completed, '4.done', '2026-12-15');
+  equal('data de conclusão criada', completed.completed, '2026-12-15');
+
+  const archived: Record<string, unknown> = { status: ['Done'] };
+  applyMoveFrontmatter(archived, '0.backlog', '2026-12-15');
+  equal('backlog volta a Not Started sem data', archived, { status: ['Not Started'] });
+
+  equal('comando de iniciar', flowCommand('2.in_progress', 'C:/v/board/1.not_started/Card.md'), '/start-card "C:/v/board/1.not_started/Card.md"');
+  equal('comando de revisão', flowCommand('3.in_review', '/v/Card.md'), '/review-card "/v/Card.md"');
+  equal('comando de concluir', flowCommand('4.done', '/v/Card.md'), '/complete-card "/v/Card.md"');
+  equal('sem comando fora do fluxo', flowCommand('5.archived', '/v/Card.md'), null);
 }
 
 const total = passed + failures.length;
