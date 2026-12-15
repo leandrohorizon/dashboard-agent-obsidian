@@ -14,7 +14,7 @@ import {
   replaceActiveCardDialog,
 } from '../src/shared/dialogTexts';
 import { validateCard } from '../src/shared/validation';
-import { normalizeWorkType, resolveOwner } from '../src/shared/cardMeta';
+import { normalizeOrigin, normalizeWorkType, originLabel, resolveOwner, showsOriginBadge } from '../src/shared/cardMeta';
 import { CARD_STATES, DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
@@ -59,6 +59,7 @@ import {
   EMPTY_RESULT_MESSAGES,
   shownStates,
   type FilterRule,
+  type FilterRules,
 } from '../src/shared/filters';
 import { WORK_TYPES } from '../src/shared/cardTemplate';
 import { WORK_TYPE_COLORS, isWorkType, parseWorkType, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
@@ -565,6 +566,8 @@ const baseCard: BoardCard = {
   workType: 'implementation',
   workTypeInvalid: false,
   owner: null,
+  origin: null,
+  originInvalid: false,
   dates: parseDateMap({ created: '2026-10-30' }, DATE_FIELDS),
   mtime: Date.UTC(2026, 9, 30),
   pendingTasks: 1,
@@ -649,6 +652,7 @@ const filled = fillCardTemplate(templateText, {
   feature: 'dashboard-obsidian',
   created: '2026-10-30',
   owner: 'leandrohorizon',
+  origin: 'user',
 });
 const filledFrontmatter = /^---\n([\s\S]*?)\n---/.exec(filled)?.[1] ?? '';
 const filledKeys = filledFrontmatter
@@ -672,6 +676,7 @@ const filledWithOwner = fillCardTemplate(templateText.replace('completed:', 'com
   feature: '',
   created: '2026-10-30',
   owner: 'leandrohorizon',
+  origin: 'user',
 });
 check('template com owner: recebe o owner padrão', filledWithOwner.includes('\nowner: leandrohorizon\n'));
 equal('ordem das chaves do template preservada', filledKeys, [
@@ -695,6 +700,7 @@ equal('template sem frontmatter volta intacto', fillCardTemplate('# só corpo', 
   feature: '',
   created: '2026-10-30',
   owner: '',
+  origin: 'user',
 }), '# só corpo');
 equal('caminho do template por tipo', templatePathForWorkType('epic'), 'templates/card/epic.md');
 equal(
@@ -1040,6 +1046,59 @@ equal('resumo de Está vazio', ruleSummary(projectRule('isEmpty', ['a'])), 'Proj
 equal('resumo de Não está vazio', ruleSummary(projectRule('isNotEmpty')), 'Projeto: não está vazio');
 equal('resumo de owner vazio', ruleSummary({ field: 'owner', operator: 'isEmpty', values: [] }), 'Owner: está vazio');
 equal('resumo de tipo', ruleSummary({ field: 'workType', operator: 'contains', values: ['report'] }), 'Tipo: report');
+
+// --- origem da ideia (origin:) ---
+equal('origin ausente é sem origem', normalizeOrigin(undefined), { value: null, invalid: false });
+equal('origin vazio é sem origem', normalizeOrigin('  '), { value: null, invalid: false });
+equal('origin user é válido', normalizeOrigin('user'), { value: 'user', invalid: false });
+equal('origin ai é válido', normalizeOrigin('ai'), { value: 'ai', invalid: false });
+equal('origin fora de user|ai é inválido', normalizeOrigin('robot'), { value: 'robot', invalid: true });
+check('origin válido não gera issue', !validateCard(baseCard).some((issue) => issue.code === 'invalid-origin'));
+check(
+  'origin inválido é erro',
+  validateCard({ ...baseCard, origin: 'robot', originInvalid: true }).some(
+    (issue) => issue.code === 'invalid-origin' && issue.severity === 'error',
+  ),
+);
+equal('rótulo de user', originLabel('user'), 'Pessoa');
+equal('rótulo de ai', originLabel('ai'), 'IA');
+equal('rótulo de vazio', originLabel(null), 'sem origem');
+equal('rótulo de inválido mostra o valor', originLabel('robot'), 'robot');
+check('selo só para ai', showsOriginBadge('ai', false));
+check('user não ganha selo', !showsOriginBadge('user', false));
+check('sem origem não ganha selo', !showsOriginBadge(null, false));
+check('origem inválida ganha selo de aviso', showsOriginBadge('robot', true));
+
+const originCard = (name: string, origin: string | null): BoardCard =>
+  ({ basename: name, repo: null, feature: null, workType: 'implementation', owner: null, origin }) as BoardCard;
+const originCards = [originCard('a', 'user'), originCard('b', 'ai'), originCard('c', null), originCard('d', 'robot')];
+const originRule = (operator: FilterRule['operator'], values: string[] = []): FilterRules => ({
+  ...emptyFilterRules(),
+  origin: { field: 'origin', operator, values },
+});
+equal('origem Contém ai acha só a ideia da IA', names(applyFilterRules(originCards, originRule('contains', ['ai']))), 'b');
+equal('origem Contém user e ai', names(applyFilterRules(originCards, originRule('contains', ['user', 'ai']))), 'ab');
+equal('origem Não contém ai mantém o resto', names(applyFilterRules(originCards, originRule('notContains', ['ai']))), 'acd');
+equal('origem Está vazio acha o card antigo', names(applyFilterRules(originCards, originRule('isEmpty'))), 'c');
+equal('origem Contém valor inválido acha o card com aviso', names(applyFilterRules(originCards, originRule('contains', ['robot']))), 'd');
+equal('regra de origem começa inativa', emptyFilterRules().origin, { field: 'origin', operator: 'contains', values: [] });
+equal('data.json sem origem ganha regra vazia', parseFilterRules({ owner: 'ana' }).origin, emptyFilterRules().origin);
+equal('regra de origem sobrevive ao salvar', parseFilterRules(JSON.parse(JSON.stringify(originRule('contains', ['ai'])))).origin.values, ['ai']);
+equal('resumo de origem', ruleSummary({ field: 'origin', operator: 'contains', values: ['ai'] }, originLabel), 'Origem: IA');
+equal('resumo de origem vazia', ruleSummary({ field: 'origin', operator: 'isEmpty', values: [] }), 'Origem: sem origem');
+
+const originTemplate = templateText.replace('completed:', 'completed:\nowner:\norigin:');
+const filledOrigin = fillCardTemplate(originTemplate, {
+  repo: '',
+  branch: '',
+  status: 'Not Started',
+  feature: '',
+  created: '2026-10-30',
+  owner: 'leandrohorizon',
+  origin: 'user',
+});
+check('modal grava origin: user quando o template tem a chave', filledOrigin.includes('\norigin: user\n'));
+check('template sem origin: não ganha a chave', !filledFrontmatter.includes('origin'));
 
 const popoverOptions = [
   { value: 'github.com/org/agent_obsidian', label: 'agent_obsidian' },

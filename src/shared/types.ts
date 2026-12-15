@@ -39,6 +39,8 @@ export interface BoardCard {
   workType: string;
   workTypeInvalid: boolean;
   owner: string | null;
+  origin: string | null;
+  originInvalid: boolean;
   dates: Record<DateField, DateValue>;
   mtime: number;
   pendingTasks: number;

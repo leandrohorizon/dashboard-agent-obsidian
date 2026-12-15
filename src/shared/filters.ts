@@ -1,6 +1,7 @@
+import { NO_ORIGIN_LABEL } from './cardMeta';
 import type { BoardCard } from './types';
 
-export const FILTER_FIELDS = ['project', 'feature', 'workType', 'owner'] as const;
+export const FILTER_FIELDS = ['project', 'feature', 'workType', 'owner', 'origin'] as const;
 export type FilterField = (typeof FILTER_FIELDS)[number];
 
 export const FILTER_OPERATORS = ['contains', 'notContains', 'isEmpty', 'isNotEmpty'] as const;
@@ -18,6 +19,7 @@ export const FIELD_LABELS: Record<FilterField, string> = {
   feature: 'Feature',
   workType: 'Tipo',
   owner: 'Owner',
+  origin: 'Origem',
 };
 
 export interface FilterRule {
@@ -34,6 +36,7 @@ export function emptyFilterRules(): FilterRules {
     feature: { field: 'feature', operator: 'contains', values: [] },
     workType: { field: 'workType', operator: 'contains', values: [] },
     owner: { field: 'owner', operator: 'contains', values: [] },
+    origin: { field: 'origin', operator: 'contains', values: [] },
   };
 }
 
@@ -50,6 +53,7 @@ const CARD_FIELD_READERS: Record<FilterField, (card: BoardCard) => string | null
   feature: (card) => card.feature,
   workType: (card) => card.workType,
   owner: (card) => card.owner,
+  origin: (card) => card.origin,
 };
 
 export function cardFieldValues(card: BoardCard, field: FilterField): string[] {
@@ -124,7 +128,7 @@ export function legacyRule(field: FilterField, value: string): FilterRule {
 export function ruleSummary(rule: FilterRule, labelFor: (value: string) => string = (value) => value): string {
   const name = FIELD_LABELS[rule.field];
   if (!isRuleActive(rule)) return name;
-  if (rule.operator === 'isEmpty') return `${name}: está vazio`;
+  if (rule.operator === 'isEmpty') return rule.field === 'origin' ? `${name}: ${NO_ORIGIN_LABEL}` : `${name}: está vazio`;
   if (rule.operator === 'isNotEmpty') return `${name}: não está vazio`;
   const chosen = rule.values.length === 1 ? labelFor(rule.values[0]) : `${rule.values.length} selecionados`;
   return rule.operator === 'notContains' ? `${name}: exceto ${chosen}` : `${name}: ${chosen}`;

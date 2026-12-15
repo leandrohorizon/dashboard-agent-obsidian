@@ -647,9 +647,9 @@ async function main() {
   const clearFilter = (key) => openFilter(key).querySelector('.aob-popover-clear').click();
 
   equal(
-    'barra tem um botão por filtro (projeto, feature, tipo, owner, estados)',
+    'barra tem um botão por filtro (projeto, feature, tipo, owner, origem, estados)',
     view.contentEl.querySelectorAll('.aob-filters .aob-filter-button').length,
-    5,
+    6,
   );
   check('valores dos filtros não ficam expostos na barra', view.contentEl.querySelectorAll('.aob-filters .aob-tag, .aob-filters .aob-chip').length === 0);
   equal('botão de projeto inativo mostra só o nome', filterButton('project').textContent, 'Projeto');
@@ -973,7 +973,27 @@ async function main() {
     pressEscape();
   }
 
-  const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]')];
+  check('filtro de origem existe', filterButton('origin') !== null);
+  if (filterButton('origin') !== null) {
+    const originOptions = valueBoxes('origin').map((box) => box.getAttribute('data-value'));
+    check('filtro de origem lista user e ai', ['user', 'ai'].every((value) => originOptions.includes(value)), JSON.stringify(originOptions));
+    const labelsText = openFilter('origin').textContent;
+    check('filtro de origem usa os rótulos Pessoa e IA', labelsText.includes('Pessoa') && labelsText.includes('IA'), labelsText);
+    const tilesBeforeOrigin = view.contentEl.querySelectorAll('.aob-card').length;
+    setChecked(boxFor('origin', 'ai'), true);
+    equal('botão de origem resume o valor', filterButton('origin').textContent, 'Origem: IA');
+    const aiTiles = view.contentEl.querySelectorAll('.aob-card').length;
+    check('filtrar por origem IA reduz o kanban', aiTiles < tilesBeforeOrigin, JSON.stringify([aiTiles, tilesBeforeOrigin]));
+    check(
+      'só cards da IA aparecem com o filtro de origem IA',
+      view.contentEl.querySelectorAll('.aob-card .aob-badge.is-origin-ai').length === aiTiles,
+    );
+    clearFilter('origin');
+    equal('limpar o filtro de origem restaura o kanban', view.contentEl.querySelectorAll('.aob-card').length, tilesBeforeOrigin);
+    pressEscape();
+  }
+
+  const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]:not(.is-origin):not(.is-error)')];
   check(
     'badge de projeto do card mostra só o nome do repo, com o slug no title',
     repoBadges.length > 0 &&
