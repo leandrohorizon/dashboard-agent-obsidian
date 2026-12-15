@@ -154,7 +154,7 @@ export function clearCurrentCard(
   if (verdict.kind === 'repair') {
     return {
       kind: 'blocked',
-      message: 'o state precisa de reparo antes de limpar o `current_card`; rode "Reparar state" primeiro',
+      message: 'o state precisa de reparo antes de limpar o `current_card`; use "Corrigir configuração" primeiro',
       changes: [],
     };
   }
