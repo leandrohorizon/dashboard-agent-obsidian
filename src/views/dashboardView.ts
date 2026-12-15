@@ -20,6 +20,7 @@ import {
   type DateField,
 } from '../shared/types';
 import { formatDateBr, formatIsoAsBr, isOnOrAfter, parseDateBr, sortWithEmptyLast } from '../shared/dates';
+import { workTypeBadgeClass } from '../shared/workTypes';
 import {
   ACTIVE_BADGE_HINT,
   DATE_FIELD_LABELS,
@@ -69,7 +70,6 @@ import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectInde
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
 import { pickByRepo, pullRequestLabel, repoLeaf } from '../shared/repo';
-import { DEFAULT_WORK_TYPE } from '../shared/cardMeta';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
 import {
   activateCurrentCard,
@@ -885,13 +885,8 @@ export class DashboardView extends ItemView {
     if (card.repo !== null) {
       parent.createSpan({ cls: 'aob-badge', text: repoLeaf(card.repo) ?? card.repo, attr: { title: card.repo } });
     }
+    this.renderWorkTypeBadge(parent, card);
     if (card.feature !== null) parent.createSpan({ cls: 'aob-badge', text: card.feature });
-    if (card.workType !== DEFAULT_WORK_TYPE) {
-      parent.createSpan({
-        cls: card.workTypeInvalid ? 'aob-badge aob-work-type is-warning' : 'aob-badge aob-work-type',
-        text: card.workType,
-      });
-    }
     if (isDivergent(card.state, card.status)) {
       parent.createSpan({
         cls: 'aob-badge is-warning',
@@ -964,8 +959,14 @@ export class DashboardView extends ItemView {
     return 'Data';
   }
 
+  private renderWorkTypeBadge(parent: HTMLElement, card: BoardCard): void {
+    const cls = card.workTypeInvalid ? 'aob-badge is-work-type is-warning' : workTypeBadgeClass(card.workType);
+    parent.createSpan({ cls, text: card.workType, attr: { title: 'work_type' } });
+  }
+
   private renderListBadges(parent: HTMLElement, card: BoardCard): void {
     const badges = parent.createDiv({ cls: 'aob-badges' });
+    this.renderWorkTypeBadge(badges, card);
     if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     const issues = validateCard(card);
     const severity = highestSeverity(issues);
@@ -995,6 +996,7 @@ export class DashboardView extends ItemView {
     if (this.isActiveCard(card)) {
       titles.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     }
+    this.renderWorkTypeBadge(titles, card);
     const close = head.createEl('button', { cls: 'aob-close', text: '×' });
     close.setAttribute('aria-label', 'Fechar detalhe do card');
     close.addEventListener('click', () => {

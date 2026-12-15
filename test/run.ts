@@ -49,6 +49,8 @@ import {
   shownStates,
   type FilterRule,
 } from '../src/shared/filters';
+import { WORK_TYPES } from '../src/shared/cardTemplate';
+import { WORK_TYPE_COLORS, isWorkType, parseWorkType, workTypeBadgeClass } from '../src/shared/workTypes';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -1078,6 +1080,24 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   equal('dica do aviso lista só os avisos com o motivo', issuesHint(mixed, 'warning'), 'primeiro aviso\nsegundo aviso');
   equal('dica da validação lista só os erros', issuesHint(mixed, 'error'), 'um erro');
   equal('sem problemas a dica é vazia', issuesHint([], 'warning'), '');
+}
+
+{
+  const stylesheet = nodeFs.readFileSync(nodePath.join(__dirname, '..', '..', 'styles.css'), 'utf-8');
+  const colors = WORK_TYPES.map((type) => WORK_TYPE_COLORS[type]);
+  check('todo work_type válido tem cor', colors.every((color) => typeof color === 'string' && color !== ''));
+  check('cada work_type tem cor própria', new Set(colors).size === WORK_TYPES.length, colors.join(','));
+  equal('epic é azul', WORK_TYPE_COLORS.epic, 'blue');
+  for (const type of WORK_TYPES) {
+    check(`estilo do badge de ${type} existe`, stylesheet.includes(`.aob-badge.is-type-${type} {`));
+    check(`estilo de ${type} usa variável de cor do tema`, stylesheet.includes(`var(--color-${WORK_TYPE_COLORS[type]})`));
+    check(`badge de ${type} recebe a classe do tipo`, workTypeBadgeClass(type).includes(`is-type-${type}`));
+  }
+  check('work_type desconhecido fica sem cor de tipo', !workTypeBadgeClass('outro').includes('is-type-'));
+  check('work_type reconhecido é válido', isWorkType('epic') && !isWorkType('outro'));
+  equal('work_type ausente vira nulo', parseWorkType(undefined), null);
+  equal('work_type vazio vira nulo', parseWorkType('  '), null);
+  equal('work_type é lido sem espaços', parseWorkType(' epic '), 'epic');
 }
 
 const total = passed + failures.length;
