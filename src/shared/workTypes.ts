@@ -2,10 +2,10 @@ import { WORK_TYPES, type WorkType } from './cardTemplate';
 import { DEFAULT_WORK_TYPE } from './cardMeta';
 
 export const WORK_TYPE_COLORS: Record<WorkType, string> = {
-  implementation: 'cyan',
-  report: 'orange',
-  investigation: 'purple',
-  experiment: 'pink',
+  implementation: 'purple',
+  report: 'pink',
+  investigation: 'orange',
+  experiment: 'cyan',
   epic: 'blue',
 };
 
