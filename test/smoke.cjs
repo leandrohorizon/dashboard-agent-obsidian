@@ -129,16 +129,82 @@ class TFolder extends TAbstractFile {
 
 const notices = [];
 const opened = [];
+const openLeaves = [];
+const rootSplit = { kind: 'root' };
+const menus = [];
+let splits = 0;
 let currentApp = null;
 
 class WorkspaceLeaf {
   constructor(app) {
     this.app = app;
     this.view = null;
+    this.openedPath = null;
+    openLeaves.push(this);
   }
   async setViewState() {}
   async openFile(file) {
     opened.push(file.path);
+    this.openedPath = file.path;
+  }
+  getRoot() {
+    return rootSplit;
+  }
+  detach() {
+    openLeaves.splice(openLeaves.indexOf(this), 1);
+  }
+}
+
+class MenuItem {
+  constructor() {
+    this.title = '';
+    this.disabled = false;
+    this.isLabel = false;
+    this.callback = null;
+  }
+  setTitle(title) {
+    this.title = title;
+    return this;
+  }
+  setIcon() {
+    return this;
+  }
+  setIsLabel(isLabel) {
+    this.isLabel = isLabel;
+    return this;
+  }
+  setDisabled(disabled) {
+    this.disabled = disabled;
+    return this;
+  }
+  setSection() {
+    return this;
+  }
+  onClick(callback) {
+    this.callback = callback;
+    return this;
+  }
+}
+
+class Menu {
+  constructor() {
+    this.items = [];
+    menus.push(this);
+  }
+  addItem(callback) {
+    const item = new MenuItem();
+    callback(item);
+    this.items.push(item);
+    return this;
+  }
+  addSeparator() {
+    return this;
+  }
+  showAtMouseEvent() {
+    return this;
+  }
+  showAtPosition() {
+    return this;
   }
 }
 
@@ -168,6 +234,9 @@ class Plugin {
   }
   addCommand() {}
   registerView() {}
+  registerEvent(reference) {
+    return reference;
+  }
   addSettingTab() {}
   async loadData() {
     return null;
@@ -231,6 +300,7 @@ const fakeObsidian = {
   PluginSettingTab,
   Setting,
   Modal,
+  Menu,
   Notice: class {
     constructor(message) {
       notices.push(message);
@@ -378,8 +448,18 @@ const app = {
   vault,
   metadataCache: { getFileCache: (file) => ({ frontmatter: parseFrontmatter(file.path) }) },
   workspace: {
-    getLeavesOfType: () => [],
+    rootSplit,
+    getLeavesOfType: (type) => openLeaves.filter((leaf) => leaf.view !== null && leaf.view.getViewType() === type),
     getLeaf: () => new WorkspaceLeaf(app),
+    createLeafBySplit: () => {
+      splits += 1;
+      return new WorkspaceLeaf(app);
+    },
+    iterateAllLeaves: (callback) => {
+      for (const leaf of [...openLeaves]) callback(leaf);
+    },
+    on: (event) => ({ event }),
+    onLayoutReady: (callback) => callback(),
   },
 };
 currentApp = app;
@@ -426,6 +506,7 @@ async function main() {
 
   const leaf = new WorkspaceLeaf(app);
   const view = registered['aob-dashboard'](leaf);
+  leaf.view = view;
   await view.onOpen();
   document.body.appendChild(view.containerEl);
 
@@ -488,20 +569,58 @@ async function main() {
   );
   check('coluna 2.in_progress existe', inProgressColumn !== undefined);
 
+  const tick = () => new Promise((resolve) => window.setTimeout(resolve, 10));
+  const tileTitled = (title) =>
+    [...view.contentEl.querySelectorAll('.aob-card')].find(
+      (tile) => tile.querySelector('.aob-card-title')?.textContent === title,
+    );
+  const openTileMenu = (title) => {
+    tileTitled(title).querySelector('.aob-card-menu').click();
+    return menus[menus.length - 1];
+  };
+  const copyItems = (menu) => menu.items.filter((item) => item.title.startsWith('Copiar para colar no agente — '));
+  const itemTitled = (menu, pattern) => menu.items.find((item) => pattern.test(item.title));
+
   const firstCard = inProgressColumn.querySelector('.aob-card');
   check('há card em 2.in_progress', firstCard !== null);
+  const firstTitle = firstCard.querySelector('.aob-card-title').textContent;
   firstCard.click();
-  check('painel de detalhe abre', view.contentEl.querySelector('.aob-aside-title') !== null);
-  const copyButtons = view.contentEl.querySelectorAll('.aob-copy');
-  check('ação de copiar aparece no detalhe', copyButtons.length > 0);
+  await tick();
+  check('painel lateral não existe mais', view.contentEl.querySelector('.aob-aside') === null);
+  equal('clicar no card divide a tela uma vez', splits, 1);
+  const besideLeaf = openLeaves.find((candidate) => candidate.openedPath?.endsWith(`/${firstTitle}.md`));
+  check('a nota do card abre na aba dividida', besideLeaf !== undefined && besideLeaf !== leaf, JSON.stringify(opened));
+  check('card clicado fica destacado', tileTitled(firstTitle)?.classList.contains('is-selected') === true);
 
-  if (copyButtons.length > 0) {
-    const button = copyButtons[0];
-    const label = button.textContent;
-    button.click();
-    await new Promise((resolve) => window.setTimeout(resolve, 10));
-    check('botão nomeia o verbo Copiar', label.startsWith('Copiar para colar no agente — '), label);
-    check('botão mostra Copiado após clicar', button.textContent.startsWith('Copiado'), button.textContent);
+  const otherTile = [...view.contentEl.querySelectorAll('.aob-card')].find(
+    (tile) => tile.querySelector('.aob-card-title')?.textContent !== firstTitle,
+  );
+  otherTile.click();
+  await tick();
+  equal('segundo clique reaproveita a mesma aba', splits, 1);
+  check('segundo card abre na aba já dividida', besideLeaf?.openedPath?.endsWith(`/${otherTile.querySelector('.aob-card-title').textContent}.md`) === true, besideLeaf?.openedPath);
+  besideLeaf?.detach();
+  tileTitled(firstTitle).click();
+  await tick();
+  equal('aba fechada pelo usuário é recriada no próximo clique', splits, 2);
+
+  const menusBefore = menus.length;
+  const contextEvent = new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  tileTitled(firstTitle).dispatchEvent(contextEvent);
+  check('botão direito no card abre o menu', menus.length === menusBefore + 1 && contextEvent.defaultPrevented);
+
+  const cardMenu = openTileMenu(firstTitle);
+  equal('menu do card começa com Abrir ao lado', cardMenu.items[0]?.title, 'Abrir ao lado');
+  const moveLabel = cardMenu.items.find((item) => item.title === 'Mover para…');
+  check('menu tem o título Mover para…', moveLabel !== undefined && moveLabel.isLabel);
+  check('menu não oferece mover para o estado atual', !cardMenu.items.some((item) => item.title === 'Em andamento'));
+  check('menu oferece mover para Em revisão', cardMenu.items.some((item) => item.title === 'Em revisão'));
+  const copies = copyItems(cardMenu);
+  check('ação de copiar aparece no menu', copies.length > 0);
+
+  if (copies.length > 0) {
+    copies[0].callback();
+    await tick();
     check('clipboard recebeu o texto', clipboard.length === 1, JSON.stringify(clipboard));
     check(
       'texto copiado é o comando configurado',
@@ -513,17 +632,10 @@ async function main() {
       /^\/work-on-card "[A-Za-z]:\/.*\.md"$/.test(clipboard[0] ?? ''),
       clipboard[0],
     );
+    check('copiar avisa que copiou', notices.some((notice) => String(notice).startsWith('Copiado')));
   }
-
-  const copyLabels = [...view.contentEl.querySelectorAll('.aob-copy')].map((button) => button.textContent);
-  check(
-    'ação de review removida',
-    copyLabels.every((label) => !/review/i.test(label)),
-    JSON.stringify(copyLabels),
-  );
-
-  const prButtonsHere = [...view.contentEl.querySelectorAll('.aob-copy')].map((button) => button.textContent);
-  equal('ação de PR não aparece em card sem PR', prButtonsHere.length, 1);
+  check('ação de review removida', copies.every((item) => !/review/i.test(item.title)), JSON.stringify(copies.map((item) => item.title)));
+  equal('ação de PR não aparece em card sem PR', copies.length, 1);
 
   const reviewColumn = [...view.contentEl.querySelectorAll('.aob-column')].find(
     (column) => column.querySelector('.aob-column-name')?.dataset.state === '3.in_review',
@@ -535,19 +647,12 @@ async function main() {
       (tile) => tile.querySelector('.aob-card-title')?.textContent === 'memoria operacional da IA',
     ) ?? reviewTiles[0];
   check('há card em 3.in_review', prTile !== undefined);
-  prTile.click();
-
-  const prButton = [...view.contentEl.querySelectorAll('.aob-copy')].find((button) =>
-    /PR/.test(button.textContent),
-  );
-  check(
-    'ação de nome e link do PR aparece em card com PR',
-    prButton !== undefined,
-    JSON.stringify([...view.contentEl.querySelectorAll('.aob-copy')].map((button) => button.textContent)),
-  );
-  if (prButton) {
-    prButton.click();
-    await new Promise((resolve) => window.setTimeout(resolve, 10));
+  const prMenu = openTileMenu(prTile.querySelector('.aob-card-title').textContent);
+  const prCopy = copyItems(prMenu).find((item) => /PR/.test(item.title));
+  check('ação de nome e link do PR aparece em card com PR', prCopy !== undefined, JSON.stringify(prMenu.items.map((item) => item.title)));
+  if (prCopy) {
+    prCopy.callback();
+    await tick();
     const prText = clipboard[clipboard.length - 1] ?? '';
     check('texto do PR segue "título -> url"', /^.+ -> https?:\/\/\S+$/.test(prText), prText);
   }
@@ -568,10 +673,31 @@ async function main() {
   );
   check('botão de novo card existe', newCardButton !== undefined);
 
-  const closeButton = view.contentEl.querySelector('.aob-close');
-  check('botão de fechar o detalhe existe', closeButton !== null);
-  closeButton.click();
-  check('detalhe fecha ao clicar no ×', view.contentEl.querySelector('.aob-aside') === null);
+  const noteLeafFor = (vaultPath) => {
+    const noteLeaf = new WorkspaceLeaf(app);
+    const containerEl = document.createElement('div');
+    containerEl.appendChild(document.createElement('div')).className = 'view-header';
+    const contentEl = containerEl.appendChild(document.createElement('div'));
+    contentEl.className = 'view-content';
+    noteLeaf.view = { getViewType: () => 'markdown', file: { path: vaultPath }, containerEl, contentEl };
+    return noteLeaf;
+  };
+  const firstCardPath = [...vaultData.byPath.keys()].find((key) => key.startsWith('board/2.in_progress/') && key.endsWith(`/${firstTitle}.md`));
+  const cardNote = noteLeafFor(firstCardPath);
+  const otherNote = noteLeafFor('condensed memory/README.md');
+  plugin.refreshNoteBars();
+  const bar = cardNote.view.containerEl.querySelector('.aob-note-bar');
+  check('nota de card ganha a barra de ações', bar !== null);
+  check('barra fica entre o cabeçalho e o conteúdo da nota', bar?.nextElementSibling === cardNote.view.contentEl);
+  check('nota que não é card fica sem barra', otherNote.view.containerEl.querySelector('.aob-note-bar') === null);
+  check('barra mostra o estado do card', bar?.querySelector('.aob-note-bar-state')?.textContent === 'Em andamento');
+  check('barra tem Mover para… e Copiar comando', bar?.querySelector('.aob-move') !== null && bar?.querySelector('.aob-copy-menu') !== null);
+  bar?.querySelector('.aob-copy-menu').click();
+  equal('Copiar comando da barra abre o mesmo menu de cópia', copyItems(menus[menus.length - 1]).length, copies.length);
+  plugin.refreshNoteBars();
+  equal('atualizar não duplica a barra', cardNote.view.containerEl.querySelectorAll('.aob-note-bar').length, 1);
+  cardNote.detach();
+  otherNote.detach();
 
   const listTab = [...view.contentEl.querySelectorAll('.aob-tab')].find(
     (button) => button.textContent === 'Lista',
@@ -855,43 +981,36 @@ async function main() {
     visibleBeforeDelete,
   );
 
-  const createdTile = [...view.contentEl.querySelectorAll('.aob-card')].find(
-    (tile) => tile.querySelector('.aob-card-title')?.textContent === 'card de teste do harness',
-  );
+  const createdTile = tileTitled('card de teste do harness');
   check('card criado aparece no kanban', createdTile !== undefined);
   if (createdTile) {
-    createdTile.click();
     check('tile do kanban é arrastável', createdTile.getAttribute('draggable') === 'true');
-    const moveButton = view.contentEl.querySelector('.aob-move');
-    check('painel do card tem o botão Mover para…', moveButton !== null && moveButton.textContent === 'Mover para…');
-    const prLink = view.contentEl.querySelector('a.aob-open-pr');
-    check('detalhe do card com PR mostra o link do PR', prLink !== null);
-    if (prLink) {
-      equal('link do PR mostra repo#número', prLink.textContent, 'repo#1');
-      equal('link do PR aponta para o pr_url do card', prLink.getAttribute('href'), 'https://github.com/org/repo/pull/1');
-    }
-    const createdPrButton = [...view.contentEl.querySelectorAll('.aob-copy')].find((button) =>
-      /PR/.test(button.textContent),
-    );
-    check('card com PR mostra a ação de PR', createdPrButton !== undefined);
-    if (createdPrButton) {
-      createdPrButton.click();
-      await new Promise((resolve) => window.setTimeout(resolve, 10));
+    const createdMenu = openTileMenu('card de teste do harness');
+    const openPr = itemTitled(createdMenu, /^Abrir PR/);
+    check('menu do card com PR oferece abrir o PR', openPr !== undefined);
+    if (openPr) equal('abrir PR mostra repo#número', openPr.title, 'Abrir PR (repo#1)');
+    const createdPrCopy = copyItems(createdMenu).find((item) => /PR/.test(item.title));
+    check('card com PR mostra a ação de PR', createdPrCopy !== undefined);
+    if (createdPrCopy) {
+      createdPrCopy.callback();
+      await tick();
       equal(
         'usa o nome do card como título do PR',
         clipboard[clipboard.length - 1],
         'card de teste do harness -> https://github.com/org/repo/pull/1',
       );
     }
+    const createdNote = noteLeafFor('board/2.in_progress/card de teste do harness.md');
+    plugin.refreshNoteBars();
+    const prLink = createdNote.view.containerEl.querySelector('.aob-note-bar a.aob-open-pr');
+    check('barra da nota com PR mostra o link do PR', prLink !== null);
+    if (prLink) equal('link do PR aponta para o pr_url do card', prLink.getAttribute('href'), 'https://github.com/org/repo/pull/1');
+    createdNote.detach();
   }
 
   const activateFor = (title) => {
-    const tile = [...view.contentEl.querySelectorAll('.aob-card')].find(
-      (element) => element.querySelector('.aob-card-title')?.textContent === title,
-    );
-    if (tile === undefined) return null;
-    tile.click();
-    return view.contentEl.querySelector('.aob-activate');
+    if (tileTitled(title) === undefined) return null;
+    return itemTitled(openTileMenu(title), /^Ativar neste projeto$/) ?? null;
   };
 
   const kanbanTab = [...view.contentEl.querySelectorAll('.aob-tab')].find(
@@ -1005,14 +1124,14 @@ async function main() {
   check(
     'ativar habilitado quando o projeto tem state e a pasta não casa com o repo',
     notifierButton !== null && !notifierButton.disabled,
-    notifierButton === null ? 'sem botão' : notifierButton.getAttribute('title') ?? 'habilitado',
+    notifierButton === null ? 'sem item' : 'desabilitado',
   );
 
   const cofferButton = activateFor('Ajuda contextual em cada item do dashboard');
   check(
     'ativar habilitado por fallback quando a pasta ainda não tem state',
     cofferButton !== null && !cofferButton.disabled,
-    cofferButton === null ? 'sem botão' : cofferButton.getAttribute('title') ?? 'habilitado',
+    cofferButton === null ? 'sem item' : 'desabilitado',
   );
 
   const perfFolder = vaultData.folders.get('board/2.in_progress');

@@ -25,17 +25,22 @@ import { ORIGIN_VALUES, originLabel, showsOriginBadge } from '../shared/cardMeta
 import { showsWorkTypeBadge, workTypeBadgeClass } from '../shared/workTypes';
 import {
   ACTIVE_BADGE_HINT,
-  DATE_FIELD_LABELS,
   issuesHint,
   stateHint,
   stateLabel,
   stateWithFolder,
 } from '../shared/labels';
 import {
+  ACTIVATE_BUTTON,
+  CARD_FILE_MISSING,
+  CARD_MENU_LABEL,
   CLEAR_ACTIVE_CARD_BUTTON,
   COPIED_LABEL,
+  COPY_MENU_BUTTON,
   COPY_SECTION_HINT,
   MOVE_MENU_BUTTON,
+  OPEN_BESIDE_LABEL,
+  OPEN_PR_LABEL,
   activeCardPathKeptMessage,
   clearActiveCardDialog,
   copyButtonLabel,
@@ -50,6 +55,7 @@ import {
   type FlowMoveDialogText,
 } from '../shared/dialogTexts';
 import { applyMoveFrontmatter, flowCommand, planMove } from '../shared/cardMove';
+import { cardActions, taskProgressLabel, type ActivationChoice, type CardActions } from '../shared/cardActions';
 import {
   FIELD_LABELS,
   FILTER_FIELDS,
@@ -75,14 +81,11 @@ import {
   type FilterRule,
 } from '../shared/filters';
 import { isDivergent } from '../shared/status';
-import { classifyLink, describeLinkKind, type LinkContext } from '../shared/links';
-import { highestSeverity, validateCard, type Issue } from '../shared/validation';
+import { highestSeverity, validateCard } from '../shared/validation';
 import { actionsForCard, substitutePlaceholders, type CopyAction } from '../shared/actions';
 import {
   BOARD_FOLDER,
-  FEATURES_FOLDER,
   cardByPath,
-  dependentsOf,
   scanBoard,
   type BoardScan,
 } from '../board/index';
@@ -216,6 +219,8 @@ export class DashboardView extends ItemView {
   private textFilterHandle: number | null = null;
   private draggingCard: BoardCard | null = null;
   private moving = false;
+  private besideLeaf: WorkspaceLeaf | null = null;
+  private serving = false;
 
   private openFilter: FilterKey | null = null;
   private popoverEl: HTMLElement | null = null;
@@ -246,7 +251,12 @@ export class DashboardView extends ItemView {
     return 'layout-dashboard';
   }
 
+  isServing(): boolean {
+    return this.serving;
+  }
+
   async onOpen(): Promise<void> {
+    this.serving = true;
     this.contentEl.addClass('aob-root');
     this.registerVaultEvents();
     const doc = this.contentEl.ownerDocument;
@@ -256,6 +266,8 @@ export class DashboardView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.serving = false;
+    this.host.refreshNoteBars();
     if (this.refreshHandle !== null) {
       window.clearTimeout(this.refreshHandle);
       this.refreshHandle = null;
@@ -316,6 +328,7 @@ export class DashboardView extends ItemView {
     } finally {
       this.loading = false;
       this.render();
+      this.host.refreshNoteBars();
     }
   }
 
@@ -443,11 +456,6 @@ export class DashboardView extends ItemView {
     const results = main.createDiv({ cls: 'aob-results' });
     if (this.mode === 'board') this.renderKanban(results);
     else this.renderList(results);
-
-    if (this.selectedPath !== null) {
-      const aside = body.createDiv({ cls: 'aob-aside' });
-      this.renderDetail(aside);
-    }
   }
 
   private renderHeader(root: HTMLElement): void {
@@ -768,11 +776,6 @@ export class DashboardView extends ItemView {
     results.empty();
     if (this.mode === 'board') this.renderKanban(results);
     else this.renderList(results);
-    const aside = this.contentEl.querySelector('.aob-aside');
-    if (aside instanceof HTMLElement) {
-      aside.empty();
-      this.renderDetail(aside);
-    }
   }
 
   private scheduleTextFilter(): void {
@@ -945,16 +948,31 @@ export class DashboardView extends ItemView {
     if (card.path === this.selectedPath) tile.addClass('is-selected');
     if (this.isActiveCard(card)) tile.addClass('is-active');
 
-    tile.createDiv({ cls: 'aob-card-title', text: card.basename });
+    const head = tile.createDiv({ cls: 'aob-card-head' });
+    head.createDiv({ cls: 'aob-card-title', text: card.basename });
+    this.renderCardMenuButton(head, card);
     const badges = tile.createDiv({ cls: 'aob-badges' });
     if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     this.renderBadges(badges, card);
 
-    tile.addEventListener('click', () => {
-      this.selectedPath = card.path;
-      this.render();
-    });
+    tile.addEventListener('click', () => void this.selectAndOpen(card));
+    tile.addEventListener('contextmenu', (event) => this.openCardMenu(event, card));
     this.makeDraggable(tile, card);
+  }
+
+  private renderCardMenuButton(parent: HTMLElement, card: BoardCard): void {
+    const button = parent.createEl('button', {
+      cls: 'aob-card-menu',
+      text: '⋯',
+      attr: { 'aria-label': CARD_MENU_LABEL, title: CARD_MENU_LABEL },
+    });
+    button.addEventListener('click', (event) => this.openCardMenu(event, card));
+  }
+
+  private async selectAndOpen(card: BoardCard): Promise<void> {
+    this.selectedPath = card.path;
+    this.render();
+    await this.openCardBeside(card.path);
   }
 
   private makeDraggable(tile: HTMLElement, card: BoardCard): void {
@@ -986,6 +1004,11 @@ export class DashboardView extends ItemView {
     } else if (card.status.kind === 'missing') {
       parent.createSpan({ cls: 'aob-badge is-warning', text: 'sem status', attr: { title: 'O card não tem o campo status no cabeçalho' } });
     }
+    this.renderIssueBadge(parent, card);
+    if (card.prUrl !== null && !card.prInvalid) parent.createSpan({ cls: 'aob-badge', text: 'PR' });
+  }
+
+  private renderIssueBadge(parent: HTMLElement, card: BoardCard): void {
     const issues = validateCard(card);
     const severity = highestSeverity(issues);
     if (severity === 'error') {
@@ -993,14 +1016,13 @@ export class DashboardView extends ItemView {
     } else if (severity === 'warning') {
       parent.createSpan({ cls: 'aob-badge is-warning', text: 'aviso', attr: { title: issuesHint(issues, 'warning') } });
     }
-    if (card.prUrl !== null && !card.prInvalid) parent.createSpan({ cls: 'aob-badge', text: 'PR' });
   }
 
   private renderList(parent: HTMLElement): void {
     const cards = this.visibleCards();
     const table = parent.createEl('table', { cls: 'aob-table' });
     const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Título', 'Projeto', 'Estado', 'Feature', this.listDateColumnLabel(), 'PR']) {
+    for (const label of ['Título', 'Projeto', 'Estado', 'Feature', this.listDateColumnLabel(), 'PR', '']) {
       head.createEl('th', { text: label });
     }
 
@@ -1032,10 +1054,9 @@ export class DashboardView extends ItemView {
       } else {
         pr.setText(card.prInvalid ? 'inválido' : '—');
       }
-      row.addEventListener('click', () => {
-        this.selectedPath = card.path;
-        this.render();
-      });
+      this.renderCardMenuButton(row.createEl('td'), card);
+      row.addEventListener('click', () => void this.selectAndOpen(card));
+      row.addEventListener('contextmenu', (event) => this.openCardMenu(event, card));
     }
 
     this.renderEmptyResult(parent, cards.length);
@@ -1067,195 +1088,141 @@ export class DashboardView extends ItemView {
     this.renderWorkTypeBadge(badges, card);
     this.renderOriginBadge(badges, card);
     if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
-    const issues = validateCard(card);
-    const severity = highestSeverity(issues);
-    if (severity === 'error') {
-      badges.createSpan({ cls: 'aob-badge is-error', text: 'validação', attr: { title: issuesHint(issues, 'error') } });
-    } else if (severity === 'warning') {
-      badges.createSpan({ cls: 'aob-badge is-warning', text: 'aviso', attr: { title: issuesHint(issues, 'warning') } });
-    }
+    this.renderIssueBadge(badges, card);
   }
 
-  private renderDetail(parent: HTMLElement): void {
-    if (this.scan === null) return;
-    const card = this.selectedPath === null ? undefined : cardByPath(this.scan, this.selectedPath);
+  addCardMenuItems(menu: Menu, vaultPath: string): void {
+    const card = this.cardAt(vaultPath);
+    if (card === undefined) return;
+    menu.addSeparator();
+    this.fillCardMenu(menu, card);
+  }
 
-    if (card === undefined) {
-      parent.createDiv({ cls: 'aob-aside-title', text: 'Nenhum card selecionado' });
-      parent.createDiv({
-        cls: 'aob-empty',
-        text: 'Clique em um card para ver detalhes, dependências e ações.',
+  renderNoteBar(bar: HTMLElement, vaultPath: string): boolean {
+    const card = this.cardAt(vaultPath);
+    if (card === undefined) return false;
+
+    const actions = this.cardActionsFor(card);
+    bar.createSpan({ cls: 'aob-note-bar-state', text: stateLabel(card.state), attr: { title: stateHint(card.state) } });
+    const progress = taskProgressLabel(card.pendingTasks, card.totalTasks);
+    if (progress !== null) bar.createSpan({ cls: 'aob-note-bar-info', text: progress });
+    this.renderIssueBadge(bar, card);
+
+    const move = bar.createEl('button', { cls: 'aob-button aob-move', text: `${MOVE_MENU_BUTTON} ▾` });
+    move.addEventListener('click', (event) => this.showMenu(event, (menu) => this.addMoveItems(menu, card, actions)));
+    if (actions.copies.length > 0) {
+      const copy = bar.createEl('button', {
+        cls: 'aob-button aob-copy-menu',
+        text: `${COPY_MENU_BUTTON} ▾`,
+        attr: { title: COPY_SECTION_HINT },
       });
-      return;
+      copy.addEventListener('click', (event) => this.showMenu(event, (menu) => this.addCopyItems(menu, actions)));
     }
+    if (actions.activation !== null) this.renderActivationButton(bar, card, actions.activation);
+    if (actions.prUrl !== null) this.renderPullRequestLink(bar, actions.prUrl);
+    return true;
+  }
 
-    const head = parent.createDiv({ cls: 'aob-aside-head' });
-    const titles = head.createDiv({ cls: 'aob-aside-titles' });
-    titles.createDiv({ cls: 'aob-aside-title', text: card.basename });
-    if (this.isActiveCard(card)) {
-      titles.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
-    }
-    this.renderWorkTypeBadge(titles, card);
-    this.renderOriginBadge(titles, card);
-    const close = head.createEl('button', { cls: 'aob-close', text: '×' });
-    close.setAttribute('aria-label', 'Fechar detalhe do card');
-    close.addEventListener('click', () => {
-      this.selectedPath = null;
-      this.render();
+  private cardAt(vaultPath: string): BoardCard | undefined {
+    return this.scan === null ? undefined : cardByPath(this.scan, vaultPath);
+  }
+
+  private openCardMenu(event: MouseEvent, card: BoardCard): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.showMenu(event, (menu) => {
+      menu.addItem((item) => item.setTitle(OPEN_BESIDE_LABEL).onClick(() => void this.selectAndOpen(card)));
+      menu.addSeparator();
+      this.fillCardMenu(menu, card);
     });
-    parent.createDiv({ cls: 'aob-aside-path', text: card.path });
-
-    const openButtons = parent.createDiv({ cls: 'aob-aside-buttons' });
-    const open = openButtons.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
-    open.addEventListener('click', () => void this.openCard(card.path));
-    const move = openButtons.createEl('button', { cls: 'aob-button aob-move', text: MOVE_MENU_BUTTON });
-    move.addEventListener('click', (event) => this.openMoveMenu(event, card));
-    if (card.prUrl !== null && !card.prInvalid) {
-      const openPr = openButtons.createEl('a', {
-        cls: 'aob-open-pr',
-        text: pullRequestLabel(card.prUrl),
-        href: card.prUrl,
-      });
-      openPr.setAttribute('target', '_blank');
-      openPr.setAttribute('title', card.prUrl);
-    }
-    parent.createEl('h4', { text: 'Dados' });
-    const data = parent.createDiv({ cls: 'aob-kv' });
-    kv(data, 'estado', stateWithFolder(card.state));
-    kv(data, 'status', card.status.value ?? '—');
-    kv(data, 'projeto', card.repo ?? '—');
-    kv(data, 'feature', card.feature ?? '—');
-    kv(data, 'tipo', card.workType);
-    kv(data, 'owner', card.owner ?? '—');
-    kv(data, 'origem', card.originInvalid ? `${card.origin} (inválida)` : originLabel(card.origin));
-    for (const field of DATE_FIELDS) kv(data, DATE_FIELD_LABELS[field], formatDateBr(card.dates[field]) || '—');
-    kv(data, 'modificado', formatIsoAsBr(isoFromTime(card.mtime)));
-    kv(data, 'tarefas', `${card.pendingTasks} pendentes de ${card.totalTasks}`);
-
-    const issues = validateCard(card);
-    parent.createEl('h4', { text: `Validação (${issues.length})` });
-    this.renderIssues(parent, issues);
-
-    this.renderDependencies(parent, card);
-    this.renderCardActions(parent, card);
   }
 
-  private renderIssues(parent: HTMLElement, issues: Issue[]): void {
-    if (issues.length === 0) {
-      parent.createDiv({ cls: 'aob-empty', text: 'nenhum problema encontrado' });
-      return;
+  private showMenu(event: MouseEvent, fill: (menu: Menu) => void): void {
+    const menu = new Menu();
+    fill(menu);
+    menu.showAtMouseEvent(event);
+  }
+
+  private fillCardMenu(menu: Menu, card: BoardCard): void {
+    const actions = this.cardActionsFor(card);
+    this.addMoveItems(menu, card, actions);
+    if (actions.copies.length > 0) {
+      menu.addSeparator();
+      this.addCopyItems(menu, actions);
     }
-    const list = parent.createEl('ul', { cls: 'aob-issues' });
-    for (const issue of issues) {
-      const item = list.createEl('li', { cls: `is-${issue.severity}`, text: issue.message });
-      item.setAttribute('data-code', issue.code);
+    if (actions.activation !== null || actions.prUrl !== null) menu.addSeparator();
+    if (actions.activation !== null) {
+      const enabled = actions.activation.enabled;
+      menu.addItem((item) =>
+        item.setTitle(ACTIVATE_BUTTON).setDisabled(!enabled).onClick(() => void this.activateFromActions(card)),
+      );
+    }
+    if (actions.prUrl !== null) {
+      const url = actions.prUrl;
+      menu.addItem((item) => item.setTitle(`${OPEN_PR_LABEL} (${pullRequestLabel(url)})`).onClick(() => window.open(url, '_blank')));
     }
   }
 
-  private linkContext(): LinkContext | null {
-    if (this.scan === null) return null;
-    const scan = this.scan;
-    return {
-      cardsByBasename: scan.byBasename,
-      featureExists: (slug: string) =>
-        this.app.vault.getAbstractFileByPath(`${FEATURES_FOLDER}/${slug}.md`) !== null,
-      attachmentExists: (name: string) =>
-        scan.vaultFileNames.has(name.toLowerCase()) ||
-        this.app.vault.getAbstractFileByPath(`${scan.attachmentsFolder}/${name}`) !== null,
-    };
-  }
-
-  private renderDependencies(parent: HTMLElement, card: BoardCard): void {
-    const context = this.linkContext();
-    if (context === null) return;
-
-    parent.createEl('h4', { text: 'Dependências e dependentes' });
-
-    const dependencies = parent.createEl('ul', { cls: 'aob-links' });
-    dependencies.createEl('li', { cls: 'aob-links-header', text: 'depende de:' });
-    for (const link of card.dependencies) {
-      const resolution = classifyLink(link, context);
-      const item = dependencies.createEl('li');
-      item.createSpan({ cls: 'aob-link-name', text: link });
-      item.createSpan({ cls: `aob-badge is-${resolution.kind}`, text: describeLinkKind(resolution.kind) });
-      if (resolution.kind === 'card' || resolution.kind === 'ambiguous') {
-        for (const target of resolution.targets) {
-          item.createSpan({ cls: 'aob-badge', text: stateLabel(target.state), attr: { title: stateHint(target.state) } });
-        }
-      }
-    }
-    if (card.dependencies.length === 0) {
-      dependencies.createEl('li', { cls: 'aob-hint', text: 'nenhuma' });
-    }
-
-    const dependents = dependentsOf(this.scan as BoardScan, card);
-    const dependentsList = parent.createEl('ul', { cls: 'aob-links' });
-    dependentsList.createEl('li', { cls: 'aob-links-header', text: 'dependem deste:' });
-    for (const dependent of dependents) {
-      const item = dependentsList.createEl('li');
-      item.createSpan({ cls: 'aob-link-name', text: dependent.basename });
-      item.createSpan({ cls: 'aob-badge', text: stateLabel(dependent.state), attr: { title: stateHint(dependent.state) } });
-      item.addEventListener('click', () => {
-        this.selectedPath = dependent.path;
-        this.render();
-      });
-    }
-    if (dependents.length === 0) {
-      dependentsList.createEl('li', { cls: 'aob-hint', text: 'nenhum' });
+  private addMoveItems(menu: Menu, card: BoardCard, actions: CardActions): void {
+    menu.addItem((item) => item.setTitle(MOVE_MENU_BUTTON).setIsLabel(true));
+    for (const state of actions.moveTargets) {
+      menu.addItem((item) => item.setTitle(stateLabel(state)).onClick(() => void this.moveCard(card, state)));
     }
   }
 
-  private renderCardActions(parent: HTMLElement, card: BoardCard): void {
-    const hasPr = card.prUrl !== null && !card.prInvalid;
-    const actions = actionsForCard(this.actions, { state: card.state, hasPr });
-    parent.createEl('h4', { text: 'Ações' });
-    if (actions.length > 0) parent.createDiv({ cls: 'aob-hint', text: COPY_SECTION_HINT });
-
-    if (actions.length === 0) {
-      parent.createDiv({ cls: 'aob-empty', text: 'nenhuma ação configurada para este estado' });
-    } else {
-      for (const action of actions) {
-        const text = substitutePlaceholders(action.text, {
-          name: card.basename,
-          path: toPosix(this.absoluteVaultPath(card.path)),
-          link: this.obsidianLink(card.path),
-          wikilink: `[[${card.basename}]]`,
-          pr: card.basename,
-          pr_url: hasPr ? (card.prUrl ?? '') : '',
-          project: card.repo ?? '',
-          feature: card.feature ?? '',
-          branch: this.branchOf(card),
-        });
-        const button = parent.createEl('button', {
-          cls: 'aob-button aob-copy',
-          text: copyButtonLabel(action.label),
-        });
-        const label = button.getText();
-        button.addEventListener('click', () => void this.copyAction(button, label, text));
-      }
+  private addCopyItems(menu: Menu, actions: CardActions): void {
+    for (const copy of actions.copies) {
+      menu.addItem((item) => item.setTitle(copyButtonLabel(copy.label)).onClick(() => void this.copyText(copy.text)));
     }
-
-    this.renderActivation(parent, card);
   }
 
-  private renderActivation(parent: HTMLElement, card: BoardCard): void {
-    const activation = this.activationFor(card);
-    const button = parent.createEl('button', {
-      cls: 'aob-button aob-activate',
-      text: 'Ativar neste projeto',
-    });
-
-    if (activation.target === null) {
+  private renderActivationButton(parent: HTMLElement, card: BoardCard, activation: ActivationChoice): void {
+    const button = parent.createEl('button', { cls: 'aob-button aob-activate', text: ACTIVATE_BUTTON });
+    if (!activation.enabled) {
       button.disabled = true;
-      if (activation.blocker !== null) {
-        button.setAttribute('title', activation.blocker);
-        parent.createDiv({ cls: 'aob-hint', text: activation.blocker });
-      }
+      if (activation.blocker !== null) button.setAttribute('title', activation.blocker);
       return;
     }
+    button.addEventListener('click', () => void this.activateFromActions(card));
+  }
 
-    const target = activation.target;
-    button.addEventListener('click', () => void this.activateCard(card, target));
+  private renderPullRequestLink(parent: HTMLElement, url: string): void {
+    const link = parent.createEl('a', { cls: 'aob-open-pr', text: `${OPEN_PR_LABEL} (${pullRequestLabel(url)})`, href: url });
+    link.setAttribute('target', '_blank');
+    link.setAttribute('title', url);
+  }
+
+  private async activateFromActions(card: BoardCard): Promise<void> {
+    const { target } = this.activationFor(card);
+    if (target !== null) await this.activateCard(card, target);
+  }
+
+  private cardActionsFor(card: BoardCard): CardActions {
+    const prUrl = card.prUrl !== null && !card.prInvalid ? card.prUrl : null;
+    return cardActions({
+      state: card.state,
+      hasRepo: card.repo !== null,
+      activationBlocker: this.activationFor(card).blocker,
+      prUrl,
+      copies: actionsForCard(this.actions, { state: card.state, hasPr: prUrl !== null }).map((action) => ({
+        label: action.label,
+        text: this.copyTextFor(action, card, prUrl),
+      })),
+    });
+  }
+
+  private copyTextFor(action: CopyAction, card: BoardCard, prUrl: string | null): string {
+    return substitutePlaceholders(action.text, {
+      name: card.basename,
+      path: toPosix(this.absoluteVaultPath(card.path)),
+      link: this.obsidianLink(card.path),
+      wikilink: `[[${card.basename}]]`,
+      pr: card.basename,
+      pr_url: prUrl ?? '',
+      project: card.repo ?? '',
+      feature: card.feature ?? '',
+      branch: this.branchOf(card),
+    });
   }
 
   private activationFor(card: BoardCard): { target: ActivationTarget | null; blocker: string | null } {
@@ -1422,15 +1389,6 @@ export class DashboardView extends ItemView {
     await this.refresh();
   }
 
-  private openMoveMenu(event: MouseEvent, card: BoardCard): void {
-    const menu = new Menu();
-    for (const state of CARD_STATES) {
-      if (state === card.state) continue;
-      menu.addItem((item) => item.setTitle(stateLabel(state)).onClick(() => void this.moveCard(card, state)));
-    }
-    menu.showAtMouseEvent(event);
-  }
-
   private async moveCard(card: BoardCard, to: CardState): Promise<void> {
     if (this.moving) return;
     const plan = planMove(card.path, card.state, to, (path) => this.app.vault.getAbstractFileByPath(path) !== null);
@@ -1550,21 +1508,6 @@ export class DashboardView extends ItemView {
       new Notice(COPIED_LABEL, 4000);
     } catch (error) {
       new Notice(`Não foi possível copiar: ${describeError(error)}\nTexto: ${text}`, 8000);
-    }
-  }
-
-  private async copyAction(button: HTMLElement, label: string, text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      button.setText(COPIED_LABEL);
-      button.addClass('is-copied');
-      window.setTimeout(() => {
-        button.setText(label);
-        button.removeClass('is-copied');
-      }, 2000);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      new Notice(`Não foi possível copiar: ${message}\nTexto: ${text}`, 8000);
     }
   }
 
@@ -1742,13 +1685,32 @@ export class DashboardView extends ItemView {
     await this.refresh();
   }
 
-  private async openCard(vaultRelativePath: string): Promise<void> {
+  private async openCardBeside(vaultRelativePath: string): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(vaultRelativePath);
-    if (file instanceof TFile) {
-      await this.app.workspace.getLeaf(false).openFile(file);
+    if (!(file instanceof TFile)) {
+      new Notice(CARD_FILE_MISSING);
       return;
     }
-    new Notice('O arquivo não está neste vault.');
+    await this.cardLeaf().openFile(file);
+  }
+
+  private cardLeaf(): WorkspaceLeaf {
+    if (this.besideLeaf === null || !this.isLeafOpen(this.besideLeaf)) this.besideLeaf = this.createCardLeaf();
+    return this.besideLeaf;
+  }
+
+  private createCardLeaf(): WorkspaceLeaf {
+    const workspace = this.app.workspace;
+    if (this.leaf.getRoot() === workspace.rootSplit) return workspace.createLeafBySplit(this.leaf, 'vertical');
+    return workspace.getLeaf('tab');
+  }
+
+  private isLeafOpen(leaf: WorkspaceLeaf): boolean {
+    let open = false;
+    this.app.workspace.iterateAllLeaves((candidate) => {
+      if (candidate === leaf) open = true;
+    });
+    return open && leaf !== this.leaf;
   }
 
   private async openAbsoluteCard(status: ProjectStatus): Promise<void> {
@@ -1756,7 +1718,7 @@ export class DashboardView extends ItemView {
 
     const vaultRelative = this.vaultRelativePath(status.currentCardPath);
     if (vaultRelative !== null) {
-      await this.openCard(vaultRelative);
+      await this.openCardBeside(vaultRelative);
       return;
     }
 
@@ -1832,12 +1794,6 @@ export class DashboardView extends ItemView {
     this.selectedPath = created.path;
     await this.refresh();
   }
-}
-
-function kv(parent: HTMLElement, label: string, value: string): void {
-  const row = parent.createDiv({ cls: 'aob-kv-row' });
-  row.createSpan({ cls: 'aob-kv-label', text: label });
-  row.createSpan({ cls: 'aob-kv-value', text: value });
 }
 
 function uniqueValues(values: Array<string | null>): string[] {

@@ -47,6 +47,18 @@ export const CLEAR_ACTIVE_CARD_BUTTON = 'Tirar card ativo';
 
 export const MOVE_MENU_BUTTON = 'Mover para…';
 
+export const CARD_MENU_LABEL = 'Ações do card';
+
+export const OPEN_BESIDE_LABEL = 'Abrir ao lado';
+
+export const COPY_MENU_BUTTON = 'Copiar comando';
+
+export const ACTIVATE_BUTTON = 'Ativar neste projeto';
+
+export const OPEN_PR_LABEL = 'Abrir PR';
+
+export const CARD_FILE_MISSING = 'O arquivo do card não está mais no vault.';
+
 export interface FlowMoveDialogText extends DialogText {
   copyLabel: string;
 }
