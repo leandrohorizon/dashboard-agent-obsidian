@@ -33,9 +33,10 @@ import {
   type BoardScan,
 } from '../board/index';
 import { discoverProjects, type FsProbe, type ProjectEntry, type RegistryResult } from '../projects/registry';
+import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectIndex } from '../projects/projectIndex';
 import { readRepoSlug } from '../projects/remotes';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
-import { repoLeaf } from '../shared/repo';
+import { pickByRepo, pullRequestLabel, repoLeaf } from '../shared/repo';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
 import {
   activateCurrentCard,
@@ -114,6 +115,7 @@ export class DashboardView extends ItemView {
   private readonly host: SettingsHost;
   private scan: BoardScan | null = null;
   private registry: RegistryResult | null = null;
+  private projectIndex: ProjectIndex | null = null;
   private projectStatuses: ProjectStatus[] = [];
   private projectRemotes = new Map<string, string | null>();
   private projectCandidates: ProjectCandidate[] = [];
@@ -195,23 +197,19 @@ export class DashboardView extends ItemView {
 
     try {
       this.scan = await scanBoard(this.app);
-      this.registry = discoverProjects(
-        {
-          roots: this.host.settings.roots,
-          extraProjects: this.host.settings.extraProjects,
-          excludedPaths: this.host.settings.excludedPaths,
-        },
-        {
-          homeDir: process.env.USERPROFILE ?? os.homedir(),
-          probe: probePath,
-          listDirectories: listDirectories,
-        },
-      );
-      this.projectStatuses = this.registry.projects.map((entry) => this.inspectProject(entry));
+      this.projectIndex = readProjectIndex(projectIndexPath(this.vaultBasePath), {
+        readFile: (path) => fs.readFileSync(path, 'utf8'),
+        probe: probePath,
+      });
+      this.registry = this.discoverRegistry(this.projectIndex);
+      this.projectStatuses = withStateFirst(this.registry.projects.map((entry) => this.inspectProject(entry)));
       this.projectRemotes = new Map(
-        this.projectStatuses.map((status) => [status.entry.key, readRepoSlug(status.entry.path)]),
+        this.projectStatuses.map((status) => [
+          status.entry.key,
+          status.entry.repo !== undefined ? status.entry.repo : readRepoSlug(status.entry.path),
+        ]),
       );
-      this.projectCandidates = this.buildProjectCandidates();
+      this.projectCandidates = this.projectIndex === null ? this.buildProjectCandidates() : [];
       this.activeCardPaths = this.collectActiveCardPaths();
       this.lastScanAt = new Date();
 
@@ -224,6 +222,20 @@ export class DashboardView extends ItemView {
       this.loading = false;
       this.render();
     }
+  }
+
+  private discoverRegistry(index: ProjectIndex | null): RegistryResult {
+    const input = {
+      roots: this.host.settings.roots,
+      extraProjects: this.host.settings.extraProjects,
+      excludedPaths: this.host.settings.excludedPaths,
+    };
+    const deps = {
+      homeDir: process.env.USERPROFILE ?? os.homedir(),
+      probe: probePath,
+      listDirectories: listDirectories,
+    };
+    return index === null ? discoverProjects(input, deps) : registryFromIndex(index, input, deps);
   }
 
   private inspectProject(entry: ProjectEntry): ProjectStatus {
@@ -371,10 +383,7 @@ export class DashboardView extends ItemView {
     this.renderSelect(bar, 'Projeto', [
       { value: '', label: 'todos' },
       { value: '__none__', label: 'sem projeto' },
-      ...uniqueValues(this.scan.cards.map((card) => card.repo)).map((value) => ({
-        value,
-        label: value,
-      })),
+      ...projectFilterOptions(uniqueValues(this.scan.cards.map((card) => card.repo))),
     ], this.filterProject, (value) => {
       this.filterProject = value;
       this.render();
@@ -626,7 +635,9 @@ export class DashboardView extends ItemView {
   }
 
   private renderBadges(parent: HTMLElement, card: BoardCard): void {
-    if (card.repo !== null) parent.createSpan({ cls: 'aob-badge', text: card.repo });
+    if (card.repo !== null) {
+      parent.createSpan({ cls: 'aob-badge', text: repoLeaf(card.repo) ?? card.repo, attr: { title: card.repo } });
+    }
     if (card.feature !== null) parent.createSpan({ cls: 'aob-badge', text: card.feature });
     if (isDivergent(card.state, card.status)) {
       parent.createSpan({ cls: 'aob-badge is-warning', text: `status ${card.status.value}` });
@@ -653,7 +664,10 @@ export class DashboardView extends ItemView {
       if (card.path === this.selectedPath) row.addClass('is-selected');
       if (this.isActiveCard(card)) row.addClass('is-active');
       row.createEl('td', { text: card.basename });
-      row.createEl('td', { text: card.repo ?? '—' });
+      row.createEl('td', {
+        text: card.repo === null ? '—' : (repoLeaf(card.repo) ?? card.repo),
+        attr: card.repo === null ? {} : { title: card.repo },
+      });
       row.createEl('td', { text: card.state });
       row.createEl('td', { text: card.feature ?? '—' });
       const dateCell = row.createEl('td');
@@ -712,8 +726,18 @@ export class DashboardView extends ItemView {
     });
     parent.createDiv({ cls: 'aob-aside-path', text: card.path });
 
-    const open = parent.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
+    const openButtons = parent.createDiv({ cls: 'aob-aside-buttons' });
+    const open = openButtons.createEl('button', { cls: 'aob-button', text: 'Abrir no Obsidian' });
     open.addEventListener('click', () => void this.openCard(card.path));
+    if (card.prUrl !== null && !card.prInvalid) {
+      const openPr = openButtons.createEl('a', {
+        cls: 'aob-open-pr',
+        text: pullRequestLabel(card.prUrl),
+        href: card.prUrl,
+      });
+      openPr.setAttribute('target', '_blank');
+      openPr.setAttribute('title', card.prUrl);
+    }
     parent.createEl('h4', { text: 'Dados' });
     const data = parent.createDiv({ cls: 'aob-kv' });
     kv(data, 'estado (pasta)', card.state);
@@ -854,6 +878,9 @@ export class DashboardView extends ItemView {
     }
 
     const status = this.projectForCard(card);
+    if (status !== null && status.verdict === 'missing') {
+      return this.bootstrapActivation(card, { path: status.entry.path, name: status.entry.name, slug: card.repo });
+    }
     if (status !== null) {
       if (status.snapshot === null) return { target: null, blocker: 'projeto sem `.agent_obsidian`' };
       if (status.verdict === 'blocked') return { target: null, blocker: status.message };
@@ -868,14 +895,14 @@ export class DashboardView extends ItemView {
     }
 
     const candidate = this.fallbackFor(card);
-    if (candidate === null) {
-      return {
-        target: null,
-        blocker:
-          'nenhum projeto registrado nem pasta sob as raízes tem este repositório: confira o `repo:` do card e as raízes nas settings',
-      };
-    }
+    if (candidate === null) return { target: null, blocker: this.unknownRepoBlocker() };
+    return this.bootstrapActivation(card, candidate);
+  }
 
+  private bootstrapActivation(
+    card: BoardCard,
+    candidate: ProjectCandidate,
+  ): { target: ActivationTarget | null; blocker: string | null } {
     const problem = checkCardTarget(
       nodePath.resolve(this.absoluteVaultPath(card.path)),
       this.vaultBasePath,
@@ -885,38 +912,31 @@ export class DashboardView extends ItemView {
     return { target: { kind: 'bootstrap', candidate }, blocker: null };
   }
 
-  private projectForCard(card: BoardCard): ProjectStatus | null {
-    const byRepo =
-      card.repo === null
-        ? []
-        : this.projectStatuses.filter(
-            (status) => this.projectRemotes.get(status.entry.key) === card.repo,
-          );
-    const candidates = byRepo.length > 0 ? byRepo : this.projectStatuses;
-
-    const leaf = repoLeaf(card.repo);
-    if (leaf !== null) {
-      const name = normalizeProjectName(leaf);
-      const byName = candidates.filter((status) => status.entry.name === name);
-      if (byName.length === 1) return byName[0];
-      if (byName.length > 1) return null;
+  private unknownRepoBlocker(): string {
+    if (this.projectIndex !== null) {
+      return 'nenhum projeto do índice tem este repositório: confira o `repo:` do card ou reindexe com `index_projects.py` se o projeto foi clonado depois da última indexação';
     }
+    return 'nenhum projeto registrado nem pasta sob as raízes tem este repositório: confira o `repo:` do card e as raízes nas settings';
+  }
 
-    return candidates.length === 1 ? candidates[0] : null;
+  private projectForCard(card: BoardCard): ProjectStatus | null {
+    if (card.repo === null) return null;
+    return pickByRepo(
+      card.repo,
+      this.projectStatuses,
+      (status) => this.projectRemotes.get(status.entry.key) ?? null,
+      (status) => status.entry.name,
+    );
   }
 
   private fallbackFor(card: BoardCard): ProjectCandidate | null {
     if (card.repo === null) return null;
-
-    const byRepo = this.projectCandidates.filter((candidate) => candidate.slug === card.repo);
-    if (byRepo.length === 1) return byRepo[0];
-    if (byRepo.length === 0) return null;
-
-    const leaf = repoLeaf(card.repo);
-    if (leaf === null) return null;
-    const name = normalizeProjectName(leaf);
-    const byName = byRepo.filter((candidate) => candidate.name === name);
-    return byName.length === 1 ? byName[0] : null;
+    return pickByRepo(
+      card.repo,
+      this.projectCandidates,
+      (candidate) => candidate.slug,
+      (candidate) => candidate.name,
+    );
   }
 
   private buildProjectCandidates(): ProjectCandidate[] {
@@ -1058,10 +1078,14 @@ export class DashboardView extends ItemView {
     if (this.registry === null) return;
 
     const toolbar = parent.createDiv({ cls: 'aob-filters' });
-    toolbar.createSpan({
-      cls: 'aob-field-label',
-      text: `${this.projectStatuses.length} projeto(s) · raízes: ${this.host.settings.roots.length}`,
-    });
+    toolbar.createSpan({ cls: 'aob-field-label', text: this.projectsSummary() });
+
+    if (this.projectIndex !== null && this.projectIndex.discarded > 0) {
+      parent.createDiv({
+        cls: 'aob-hint',
+        text: `${this.projectIndex.discarded} entrada(s) do índice descartada(s): forma inválida ou pasta que não existe mais. Reindexe com \`index_projects.py\`.`,
+      });
+    }
 
     if (this.registry.errors.length > 0) {
       const errors = parent.createDiv({ cls: 'aob-error-block' });
@@ -1095,6 +1119,15 @@ export class DashboardView extends ItemView {
     for (const status of this.projectStatuses) this.renderProjectRow(body, status);
   }
 
+  private projectsSummary(): string {
+    const withoutState = this.projectStatuses.filter((status) => status.verdict === 'missing').length;
+    const source =
+      this.projectIndex === null
+        ? `raízes: ${this.host.settings.roots.length}`
+        : `fonte: índice de projetos · sem state: ${withoutState}`;
+    return `${this.projectStatuses.length} projeto(s) · ${source}`;
+  }
+
   private renderProjectRow(body: HTMLElement, status: ProjectStatus): void {
     const row = body.createEl('tr');
 
@@ -1105,7 +1138,7 @@ export class DashboardView extends ItemView {
     const stateCell = row.createEl('td');
     stateCell.createSpan({
       cls: `aob-badge is-${status.verdict === 'ok' ? 'done' : 'warning'}`,
-      text: status.version === null ? status.verdict : `v${status.version}`,
+      text: stateBadgeText(status),
     });
     stateCell.createDiv({ cls: 'aob-hint', text: status.message });
 
@@ -1296,6 +1329,26 @@ function listDirectories(target: string): string[] {
     .readdirSync(target, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
+}
+
+function projectFilterOptions(repos: string[]): Array<{ value: string; label: string }> {
+  const leaves = repos.map((repo) => repoLeaf(repo) ?? repo);
+  return repos.map((repo, index) => {
+    const leaf = leaves[index];
+    const repeated = leaves.filter((other) => other === leaf).length > 1;
+    return { value: repo, label: repeated ? repo : leaf };
+  });
+}
+
+function stateBadgeText(status: ProjectStatus): string {
+  if (status.verdict === 'missing') return 'sem state';
+  return status.version === null ? status.verdict : `v${status.version}`;
+}
+
+function withStateFirst(statuses: ProjectStatus[]): ProjectStatus[] {
+  const withState = statuses.filter((status) => status.verdict !== 'missing');
+  const withoutState = statuses.filter((status) => status.verdict === 'missing');
+  return [...withState, ...withoutState];
 }
 
 function blockedStatus(

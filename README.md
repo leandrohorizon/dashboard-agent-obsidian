@@ -36,8 +36,8 @@ fora do vault) e Node.js 20+ para build.
 ```bash
 npm run watch     # rebuild contínuo
 npm run verify    # typecheck + testes unitários + build + teste de integração
-npm test          # 129 verificações das funções puras
-npm run smoke     # 79 verificações de integração contra um vault real
+npm test          # 177 verificações das funções puras
+npm run smoke     # 85 verificações de integração contra um vault real
 ```
 
 O teste de integração carrega o `main.js` gerado com um `obsidian` stub e um
@@ -60,10 +60,39 @@ continua verde.
 |---|---|
 | Raízes | diretórios cujos **filhos diretos** são projetos |
 | Projetos incluídos manualmente | projetos fora das raízes |
-| Projetos ignorados | caminhos que a varredura deve pular |
+| Projetos ignorados | pastas que ficam fora do painel |
 | Ações de copiar | lista JSON com `id`, `label`, `states`, `text` e `onlyWithPr` opcional |
 
-Um diretório só é projeto se tiver `.agent_obsidian` na raiz.
+Raízes, projetos incluídos e projetos ignorados são listas de pastas: cada linha
+tem um botão de remover e **Adicionar pasta…** abre o seletor de pasta do
+sistema. Pasta repetida é ignorada com aviso e cada mudança é salva na hora. Se o
+seletor nativo não estiver disponível na versão do Obsidian, a linha mostra um
+campo de texto com o botão **Adicionar**.
+
+### Projetos do painel
+
+A fonte de projetos é o **índice** do Agent Obsidian,
+`<vault>/condensed memory/projects/index.json`: uma lista `[{name, path, repo}]`
+com **todas** as pastas das raízes (sem worktrees), os projetos incluídos
+manualmente e o `repo` normalizado como `host/owner/repo` (vazio para pasta sem
+Git ou sem remote). O formato está em `condensed memory/README.md` §Índice de
+projetos, no vault.
+
+- O índice é gerado pelo `scripts/index_projects.py` do vault, que lê as raízes e
+  as listas destas settings, e é refeito automaticamente pelo
+  `resolve_card_project.py` quando o `repo:` de um card não está nele. O plugin
+  só lê o arquivo: não executa nenhum dos dois.
+- Pastas sem `.agent_obsidian` também aparecem, com o badge **sem state**,
+  depois das que têm state. Ativar um card numa delas cria o state, com
+  confirmação.
+- Projetos ignorados saem do painel; projetos incluídos manualmente que não estão
+  no índice entram mesmo assim.
+- Projeto clonado depois da última indexação só aparece depois de reindexar.
+  Entradas com forma inválida ou pasta que não existe mais são descartadas, com
+  um aviso no painel de Projetos.
+
+Sem índice, ou com índice ilegível ou que não é uma lista, o plugin varre as
+raízes como antes: só entram as pastas com `.agent_obsidian` na raiz.
 
 ### Ações de copiar
 
@@ -77,24 +106,27 @@ card em formato posix (`{{path}}`), para não depender da busca por nome:
 
 Placeholders disponíveis: `{{path}}`, `{{name}}`, `{{link}}`, `{{wikilink}}`,
 `{{pr}}`, `{{pr_url}}`, `{{project}}`, `{{feature}}` e `{{branch}}`.
+`{{project}}` é o `repo:` do card normalizado (`github.com/owner/repo`).
 
 ## Ativar card
 
 No detalhe do card, **Ativar neste projeto** grava `current_card` no
 `.agent_obsidian` do projeto dono. O projeto é resolvido pelo repositório: o
-remote do `.git/config` de cada projeto registrado é normalizado e comparado com
-o `repo:` do card; quando mais de um projeto aponta para o mesmo remote, o nome
-da pasta decide. Sem remote legível, a resolução cai para o nome do repositório
-do card comparado ao nome da pasta.
+`repo:` do card e o repo de cada projeto — o do índice ou, sem índice, o remote
+do `.git/config` — são normalizados como `host/owner/repo`, com a mesma regra do
+`normalize_repo_slug()` do vault, então URL SSH e HTTPS do mesmo repositório
+casam. Quando mais de um projeto aponta para o mesmo repositório, o nome da pasta
+decide entre eles. Nenhum projeto com o repositório do card deixa o botão
+desabilitado: o nome da pasta nunca resolve sozinho.
 
 O botão fica desabilitado, com o motivo visível, quando o card não tem `repo:`,
 nenhuma pasta com esse repositório é encontrada, o state é JSON inválido ou de
 versão futura, o card já é o ativo, ou o caminho do card cai fora do board do
 vault declarado no state.
 
-Quando o repositório do card não casa com nenhum projeto registrado, o plugin
-procura sob as raízes configuradas uma pasta cujo remote seja o do card e oferece
-**criar** o `.agent_obsidian` ali, com confirmação, já com o card ativo.
+Quando o projeto dono ainda não tem `.agent_obsidian` — uma pasta **sem state**
+do índice ou, sem índice, uma pasta sob as raízes cujo remote seja o do card —, o
+plugin oferece **criar** o state ali, com confirmação, já com o card ativo.
 
 Ativar grava **somente** `current_card`: os outros campos são preservados como
 estão, inclusive quando o painel de Projetos sinaliza que o state precisa de

@@ -1,5 +1,25 @@
-import { App, PluginSettingTab, Setting, type Plugin } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting, type Plugin } from 'obsidian';
+import * as os from 'os';
 import { validateActions, type CopyAction } from './shared/actions';
+import { addUniquePath } from './shared/paths';
+
+declare const require: (id: string) => unknown;
+
+type PathListKey = 'roots' | 'extraProjects' | 'excludedPaths';
+type FolderPicker = (title: string) => Promise<string | null>;
+
+interface OpenDialogResult {
+  canceled: boolean;
+  filePaths: string[];
+}
+
+interface ElectronWithRemote {
+  remote?: {
+    dialog?: {
+      showOpenDialog?: (options: { title: string; properties: string[] }) => Promise<OpenDialogResult>;
+    };
+  };
+}
 
 export interface DashboardSettings {
   roots: string[];
@@ -70,45 +90,19 @@ export class DashboardSettingTab extends PluginSettingTab {
 
     containerEl.createEl('h2', { text: 'Dashboard do Agent Obsidian' });
     containerEl.createEl('p', {
-      text: 'As raízes são varridas apenas nos filhos diretos. Um diretório só é projeto se tiver `.agent_obsidian` na raiz.',
+      text: 'Com `condensed memory/projects/index.json` no vault, gerado por `index_projects.py` a partir destas listas, o painel de Projetos lista as pastas do índice. Sem índice, as raízes são varridas apenas nos filhos diretos e só entram pastas com `.agent_obsidian`.',
     });
 
-    new Setting(containerEl)
-      .setName('Raízes')
-      .setDesc('Um caminho absoluto por linha.')
-      .addTextArea((text) =>
-        text
-          .setValue(this.host.settings.roots.join('\n'))
-          .setPlaceholder('C:\\Users\\voce\\workspace')
-          .onChange(async (value) => {
-            this.host.settings.roots = parseLines(value);
-            await this.host.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName('Projetos incluídos manualmente')
-      .setDesc('Projetos fora das raízes. Um caminho absoluto por linha.')
-      .addTextArea((text) =>
-        text
-          .setValue(this.host.settings.extraProjects.join('\n'))
-          .onChange(async (value) => {
-            this.host.settings.extraProjects = parseLines(value);
-            await this.host.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName('Projetos ignorados')
-      .setDesc('Caminhos que a varredura deve ignorar. Um por linha.')
-      .addTextArea((text) =>
-        text
-          .setValue(this.host.settings.excludedPaths.join('\n'))
-          .onChange(async (value) => {
-            this.host.settings.excludedPaths = parseLines(value);
-            await this.host.saveSettings();
-          }),
-      );
+    const picker = nativeFolderPicker();
+    this.renderPathList(containerEl, picker, 'roots', 'Raízes', 'Pastas cujos filhos diretos são projetos.');
+    this.renderPathList(
+      containerEl,
+      picker,
+      'extraProjects',
+      'Projetos incluídos manualmente',
+      'Projetos fora das raízes.',
+    );
+    this.renderPathList(containerEl, picker, 'excludedPaths', 'Projetos ignorados', 'Pastas que ficam fora do painel.');
 
     containerEl.createEl('h3', { text: 'Ações de copiar' });
     containerEl.createEl('p', {
@@ -137,4 +131,92 @@ export class DashboardSettingTab extends PluginSettingTab {
       });
     });
   }
+
+  private renderPathList(
+    containerEl: HTMLElement,
+    picker: FolderPicker | null,
+    key: PathListKey,
+    name: string,
+    description: string,
+  ): void {
+    const setting = new Setting(containerEl).setName(name).setDesc(description);
+    const listEl = containerEl.createDiv({ cls: 'aob-path-list' });
+
+    const save = async (paths: string[]): Promise<void> => {
+      this.host.settings[key] = paths;
+      await this.host.saveSettings();
+      renderEntries();
+    };
+
+    const add = async (candidate: string): Promise<boolean> => {
+      const next = addUniquePath(this.host.settings[key], candidate, os.homedir());
+      if (next === null) {
+        if (candidate.trim() !== '') new Notice(`Pasta já está na lista: ${candidate.trim()}`);
+        return false;
+      }
+      await save(next);
+      return true;
+    };
+
+    const renderEntries = (): void => {
+      listEl.empty();
+      const paths = this.host.settings[key];
+      if (paths.length === 0) {
+        listEl.createDiv({ cls: 'setting-item-description', text: 'Nenhuma pasta.' });
+        return;
+      }
+      paths.forEach((path, index) => {
+        new Setting(listEl).setName(path).addExtraButton((button) =>
+          button
+            .setIcon('x')
+            .setTooltip('Remover')
+            .onClick(() => void save(paths.filter((_, position) => position !== index))),
+        );
+      });
+    };
+
+    if (picker !== null) {
+      setting.addButton((button) =>
+        button.setButtonText('Adicionar pasta…').onClick(async () => {
+          const chosen = await picker(name);
+          if (chosen !== null) await add(chosen);
+        }),
+      );
+    } else {
+      let draft = '';
+      let clearDraft = (): void => undefined;
+      setting.addText((text) => {
+        text.setPlaceholder('C:\\Users\\voce\\workspace').onChange((value) => {
+          draft = value;
+        });
+        clearDraft = () => {
+          draft = '';
+          text.setValue('');
+        };
+      });
+      setting.addButton((button) =>
+        button.setButtonText('Adicionar').onClick(async () => {
+          if (await add(draft)) clearDraft();
+        }),
+      );
+    }
+
+    renderEntries();
+  }
+}
+
+function nativeFolderPicker(): FolderPicker | null {
+  let dialog: NonNullable<ElectronWithRemote['remote']>['dialog'];
+  try {
+    dialog = (require('electron') as ElectronWithRemote).remote?.dialog;
+  } catch {
+    return null;
+  }
+  const showOpenDialog = dialog?.showOpenDialog;
+  if (typeof showOpenDialog !== 'function') return null;
+
+  return async (title) => {
+    const result = await showOpenDialog.call(dialog, { title, properties: ['openDirectory'] });
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+  };
 }

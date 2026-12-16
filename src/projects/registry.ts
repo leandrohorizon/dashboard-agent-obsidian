@@ -19,7 +19,8 @@ export interface ProjectEntry {
   key: string;
   path: string;
   name: string;
-  source: 'root' | 'manual';
+  source: 'root' | 'manual' | 'index';
+  repo?: string | null;
 }
 
 export interface RegistryResult {
@@ -41,12 +42,7 @@ export function discoverProjects(input: RegistryInput, deps: RegistryDeps): Regi
   const errors: ProjectError[] = [];
   const duplicates: string[] = [];
 
-  const excluded = new Set(
-    input.excludedPaths
-      .map((entry) => entry.trim())
-      .filter((entry) => entry !== '')
-      .map((entry) => resolveProjectKey(expandHome(entry, deps.homeDir))),
-  );
+  const excluded = excludedKeys(input.excludedPaths, deps.homeDir);
 
   const register = (directory: string, source: ProjectEntry['source']): void => {
     const key = resolveProjectKey(directory);
@@ -97,18 +93,10 @@ export function discoverProjects(input: RegistryInput, deps: RegistryDeps): Regi
   for (const rawManual of input.extraProjects) {
     if (rawManual.trim() === '') continue;
     const directory = nodePath.resolve(expandHome(rawManual, deps.homeDir));
-    const probe = deps.probe(directory);
+    const problem = manualDirectoryProblem(deps.probe(directory));
 
-    if (probe === 'missing') {
-      errors.push({ scope: 'project', path: directory, message: 'projeto incluído manualmente não existe' });
-      continue;
-    }
-    if (probe === 'denied') {
-      errors.push({ scope: 'project', path: directory, message: 'sem permissão de leitura' });
-      continue;
-    }
-    if (probe !== 'dir') {
-      errors.push({ scope: 'project', path: directory, message: 'não é diretório' });
+    if (problem !== null) {
+      errors.push({ scope: 'project', path: directory, message: problem });
       continue;
     }
     if (deps.probe(nodePath.join(directory, '.agent_obsidian')) !== 'file') {
@@ -124,4 +112,20 @@ export function discoverProjects(input: RegistryInput, deps: RegistryDeps): Regi
     errors,
     duplicates,
   };
+}
+
+export function excludedKeys(excludedPaths: string[], homeDir: string): Set<string> {
+  return new Set(
+    excludedPaths
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '')
+      .map((entry) => resolveProjectKey(expandHome(entry, homeDir))),
+  );
+}
+
+export function manualDirectoryProblem(probe: FsProbe): string | null {
+  if (probe === 'missing') return 'projeto incluído manualmente não existe';
+  if (probe === 'denied') return 'sem permissão de leitura';
+  if (probe !== 'dir') return 'não é diretório';
+  return null;
 }

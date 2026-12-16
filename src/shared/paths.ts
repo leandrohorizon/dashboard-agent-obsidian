@@ -39,3 +39,13 @@ export function expandHome(input: string, home: string): string {
 export function toPosix(path: string): string {
   return path.split(nodePath.sep).join('/');
 }
+
+export function addUniquePath(paths: string[], candidate: string, homeDir: string): string[] | null {
+  const path = candidate.trim();
+  if (path === '') return null;
+
+  const keyOf = (entry: string): string => resolveProjectKey(expandHome(entry, homeDir));
+  const key = keyOf(path);
+  if (paths.some((entry) => keyOf(entry) === key)) return null;
+  return [...paths, path];
+}

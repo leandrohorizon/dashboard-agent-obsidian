@@ -6,7 +6,7 @@ import { validateCard } from '../src/shared/validation';
 import { DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
-import { normalizeRepo } from '../src/shared/repo';
+import { isSentinelRepo, normalizeRepo, pickByRepo, pullRequestLabel, repoLeaf } from '../src/shared/repo';
 import { normalizeFeature } from '../src/shared/features';
 import { substitutePlaceholders, unknownPlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
 import {
@@ -15,6 +15,7 @@ import {
   serializeAgentState,
 } from '../src/shared/state';
 import {
+  addUniquePath,
   depthBelow,
   expandHome,
   isPathInside,
@@ -23,6 +24,12 @@ import {
 } from '../src/shared/paths';
 import { discoverProjects, type FsProbe } from '../src/projects/registry';
 import { readRepoSlug } from '../src/projects/remotes';
+import {
+  projectIndexPath,
+  readProjectIndex,
+  registryFromIndex,
+  type ProjectIndexDeps,
+} from '../src/projects/projectIndex';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -157,11 +164,62 @@ check('sem divergência quando bate', !isDivergent('4.done', normalizeStatus('Do
 check('backlog nunca diverge', !isDivergent('0.backlog', normalizeStatus('Done')));
 check('status ausente não diverge', !isDivergent('2.in_progress', normalizeStatus('')));
 
-equal('repo ssh com .git', normalizeRepo('git@github.com:leandrohorizon/app.notifier_listener.git'), 'leandrohorizon/app.notifier_listener');
-equal('repo https com .git', normalizeRepo('https://github.com/leandrohorizon/agent_obsidian.git'), 'leandrohorizon/agent_obsidian');
-equal('repo ssh sem .git', normalizeRepo('git@github.com:leandrohorizon/third-hand'), 'leandrohorizon/third-hand');
+equal('repo ssh com .git', normalizeRepo('git@github.com:leandrohorizon/app.notifier_listener.git'), 'github.com/leandrohorizon/app.notifier_listener');
+equal('repo https com .git', normalizeRepo('https://github.com/leandrohorizon/agent_obsidian.git'), 'github.com/leandrohorizon/agent_obsidian');
+equal('repo ssh sem .git', normalizeRepo('git@github.com:leandrohorizon/third-hand'), 'github.com/leandrohorizon/third-hand');
 equal('repo sentinela local', normalizeRepo('Local (sem remote)'), null);
 equal('repo sentinela removido', normalizeRepo('URL de repositório removida'), null);
+equal('repo já normalizado fica igual', normalizeRepo('github.com/o/r'), 'github.com/o/r');
+
+const SLUG_PARITY_WITH_INDEX_PROJECTS: Array<[string, string | null]> = [
+  ['git@github.com:leandrohorizon/third-hand.git', 'github.com/leandrohorizon/third-hand'],
+  ['https://github.com/leandrohorizon/third-hand', 'github.com/leandrohorizon/third-hand'],
+  ['https://token@github.com/LeandroHorizon/third-hand/', 'github.com/leandrohorizon/third-hand'],
+  ['ssh://git@github.com/leandrohorizon/third-hand.git', 'github.com/leandrohorizon/third-hand'],
+  ['https://github.com/o/r.git/', 'github.com/o/r.git'],
+  ['ssh://git@github.com/o/r.git', 'github.com/o/r'],
+  ['git+ssh://git@gitlab.com/grupo/sub/r.git', 'gitlab.com/grupo/sub/r'],
+  ['http://host:8080/o/r', 'host/8080/o/r'],
+  ['git://github.com/o/r', 'github.com/o/r'],
+  ['  https://github.com/o/r  ', 'github.com/o/r'],
+  ['', null],
+  ['Local (sem remote configurado)', null],
+  ['github.com/r', null],
+];
+for (const [url, expected] of SLUG_PARITY_WITH_INDEX_PROJECTS) {
+  equal(`repo igual ao normalize_repo_slug: ${JSON.stringify(url)}`, normalizeRepo(url), expected);
+}
+check('repo sentinela é detectado', isSentinelRepo('Local (sem remote configurado)'));
+check('repo vazio não é sentinela', !isSentinelRepo('  '));
+check('repo válido não é sentinela', !isSentinelRepo('git@github.com:o/r.git'));
+equal('folha do repo no formato host/owner/repo', repoLeaf('github.com/leandrohorizon/third-hand'), 'third-hand');
+equal('rótulo do PR do GitHub', pullRequestLabel('https://github.com/leandrohorizon/agent_obsidian/pull/23'), 'agent_obsidian#23');
+equal('rótulo do PR aberto na aba de arquivos', pullRequestLabel('https://github.com/o/r/pull/7/files#diff'), 'r#7');
+equal('número do PR não casa com prefixo de outro número', pullRequestLabel('https://github.com/o/r/pull/7x'), 'PR');
+equal('rótulo do PR com âncora', pullRequestLabel('https://github.com/o/r/pull/7#issuecomment-1'), 'r#7');
+equal('rótulo do MR do GitLab', pullRequestLabel('https://gitlab.com/grupo/app/-/merge_requests/12'), 'app#12');
+equal('URL sem número de PR vira rótulo genérico', pullRequestLabel('https://example.com/qualquer'), 'PR');
+
+const ownedProjects = [
+  { name: 'third_arm', slug: 'github.com/leandrohorizon/third-hand' },
+  { name: 'agent_obsidian', slug: 'github.com/leandrohorizon/agent_obsidian' },
+  { name: 'agent_obsidian_copia', slug: 'github.com/leandrohorizon/agent_obsidian' },
+  { name: 'outro', slug: null },
+];
+const pickOwner = (repo: string): string | null =>
+  pickByRepo(repo, ownedProjects, (project) => project.slug, (project) => project.name)?.name ?? null;
+equal(
+  'card com repo ssh casa com projeto indexado a partir de https',
+  pickOwner(normalizeRepo('git@github.com:LeandroHorizon/third-hand.git') ?? ''),
+  'third_arm',
+);
+equal('clones do mesmo repo desempatam pelo nome da pasta', pickOwner('github.com/leandrohorizon/agent_obsidian'), 'agent_obsidian');
+equal('card com repo sem match não resolve por nome de pasta', pickOwner('github.com/outra-org/outro'), null);
+equal(
+  'clones sem pasta com o nome do repo ficam indeterminados',
+  pickByRepo('github.com/o/r', [{ name: 'a', slug: 'github.com/o/r' }, { name: 'b', slug: 'github.com/o/r' }], (item) => item.slug, (item) => item.name),
+  null,
+);
 
 equal('feature válida', normalizeFeature('dashboard-obsidian'), { value: 'dashboard-obsidian', invalid: false });
 equal('feature lista usa o primeiro', normalizeFeature(['um-dois', 'tres']), { value: 'um-dois', invalid: false });
@@ -398,6 +456,62 @@ check(
   'projeto manual inexistente gera erro',
   registry.errors.some((error) => error.scope === 'project'),
 );
+
+const indexRoot = nodePath.resolve('/workspace');
+const indexFile = projectIndexPath(nodePath.resolve('/vault'));
+const indexedPath = (name: string): string => nodePath.join(indexRoot, name);
+const indexFs = (text: string | null, directories: string[]): ProjectIndexDeps => ({
+  readFile: () => text ?? '',
+  probe: (path) => {
+    if (path === indexFile) return text === null ? 'missing' : 'file';
+    return directories.includes(path) ? 'dir' : 'missing';
+  },
+});
+const indexText = (entries: unknown): string => JSON.stringify(entries);
+const validIndex = indexText([
+  { name: 'third_arm', path: indexedPath('third_arm'), repo: 'github.com/leandrohorizon/third-hand' },
+  { name: 'sem_git', path: indexedPath('sem_git'), repo: '' },
+  { name: 'sumiu', path: indexedPath('sumiu'), repo: 'github.com/o/sumiu' },
+  { name: 'sem_path', repo: 'github.com/o/x' },
+  'texto solto',
+]);
+const presentDirectories = [indexedPath('third_arm'), indexedPath('sem_git'), indexedPath('manual')];
+
+equal('índice ausente cai na varredura', readProjectIndex(indexFile, indexFs(null, [])), null);
+equal('índice com JSON inválido cai na varredura', readProjectIndex(indexFile, indexFs('{ quebrado', [])), null);
+equal('índice que não é lista cai na varredura', readProjectIndex(indexFile, indexFs('{"name": "x"}', [])), null);
+const indexWithBom = readProjectIndex(indexFile, indexFs('\ufeff[]', []));
+equal('índice com BOM é lido', indexWithBom, { projects: [], discarded: 0 });
+
+const parsedIndex = readProjectIndex(indexFile, indexFs(validIndex, presentDirectories));
+equal(
+  'índice válido lista as pastas existentes',
+  parsedIndex?.projects.map((project) => [project.name, project.repo]),
+  [['third_arm', 'github.com/leandrohorizon/third-hand'], ['sem_git', null]],
+);
+equal('entrada inválida ou com path inexistente é descartada e contada', parsedIndex?.discarded, 3);
+
+if (parsedIndex !== null) {
+  const indexedRegistry = registryFromIndex(
+    parsedIndex,
+    {
+      roots: [],
+      extraProjects: [indexedPath('manual'), indexedPath('third_arm'), indexedPath('manual-sumiu')],
+      excludedPaths: [indexedPath('sem_git')],
+    },
+    { homeDir: '/home/user', probe: indexFs(validIndex, presentDirectories).probe },
+  );
+  equal(
+    'índice lista projeto sem .agent_obsidian, aplica exclusões e une manuais',
+    indexedRegistry.projects.map((project) => [project.name, project.source, project.repo ?? 'ler-remote']),
+    [['manual', 'manual', 'ler-remote'], ['third_arm', 'index', 'github.com/leandrohorizon/third-hand']],
+  );
+  check('manual já indexado não vira duplicado', indexedRegistry.duplicates.length === 0);
+  check(
+    'manual inexistente fora do índice gera erro',
+    indexedRegistry.errors.some((error) => error.path === indexedPath('manual-sumiu')),
+  );
+}
 
 equal(
   'mesma chave para caminhos equivalentes',
@@ -687,7 +801,7 @@ nodeFs.writeFileSync(
   ['[core]', '\trepositoryformatversion = 0', '[remote "origin"]', '\turl = git@github.com:org/app.nome_estranho.git', '\tfetch = +refs/heads/*:refs/remotes/origin/*'].join('\n'),
   'utf8',
 );
-equal('remote do projeto vira slug normalizado', readRepoSlug(projectWithGit), 'org/app.nome_estranho');
+equal('remote do projeto vira slug normalizado', readRepoSlug(projectWithGit), 'github.com/org/app.nome_estranho');
 
 const projectWithoutOrigin = nodePath.join(remotesDir, 'sem-origin');
 nodeFs.mkdirSync(nodePath.join(projectWithoutOrigin, '.git'), { recursive: true });
@@ -696,7 +810,7 @@ nodeFs.writeFileSync(
   ['[remote "upstream"]', '\turl = https://github.com/outra/repo.git'].join('\n'),
   'utf8',
 );
-equal('remote sem origin usa o primeiro', readRepoSlug(projectWithoutOrigin), 'outra/repo');
+equal('remote sem origin usa o primeiro', readRepoSlug(projectWithoutOrigin), 'github.com/outra/repo');
 
 const projectWithGitFile = nodePath.join(remotesDir, 'worktree');
 const gitDirTarget = nodePath.join(remotesDir, 'gitdir-alvo');
@@ -712,7 +826,7 @@ nodeFs.writeFileSync(
   ['[remote "origin"]', '\turl = git@github.com:org/worktree-repo.git'].join('\n'),
   'utf8',
 );
-equal('worktree usa o gitdir apontado', readRepoSlug(projectWithGitFile), 'org/worktree-repo');
+equal('worktree usa o gitdir apontado', readRepoSlug(projectWithGitFile), 'github.com/org/worktree-repo');
 
 equal(
   'projeto sem .git não tem remote',
@@ -721,6 +835,16 @@ equal(
 );
 
 nodeFs.rmSync(remotesDir, { recursive: true, force: true });
+
+const settingsHome = nodePath.resolve('/home/user');
+const workspaceRoot = nodePath.join(settingsHome, 'workspace');
+equal('adiciona pasta nova à lista', addUniquePath([], `  ${workspaceRoot}  `, settingsHome), [workspaceRoot]);
+equal('ignora pasta repetida', addUniquePath([workspaceRoot], nodePath.join(workspaceRoot, '.'), settingsHome), null);
+equal('ignora pasta repetida escrita com ~', addUniquePath(['~/workspace'], workspaceRoot, settingsHome), null);
+equal('ignora caminho vazio', addUniquePath([workspaceRoot], '   ', settingsHome), null);
+if (process.platform === 'win32') {
+  equal('ignora pasta repetida com caixa diferente no Windows', addUniquePath(['C:\\Dev'], 'c:\\dev', settingsHome), null);
+}
 
 const total = passed + failures.length;
 if (failures.length > 0) {
