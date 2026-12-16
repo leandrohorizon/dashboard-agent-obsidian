@@ -2,6 +2,7 @@ import { App, Notice, PluginSettingTab, Setting, type Plugin } from 'obsidian';
 import * as os from 'os';
 import { validateActions, type CopyAction } from './shared/actions';
 import { addUniquePath } from './shared/paths';
+import { emptyFilterRules, type FilterRules } from './shared/filters';
 
 declare const require: (id: string) => unknown;
 
@@ -27,6 +28,7 @@ export interface DashboardSettings {
   excludedPaths: string[];
   defaultOwner: string;
   actionsJson: string;
+  filters: FilterRules;
 }
 
 export const DEFAULT_ACTIONS_JSON = JSON.stringify(
@@ -52,11 +54,13 @@ export const DEFAULT_SETTINGS: DashboardSettings = {
   excludedPaths: [],
   defaultOwner: '',
   actionsJson: DEFAULT_ACTIONS_JSON,
+  filters: emptyFilterRules(),
 };
 
 export interface SettingsHost extends Plugin {
   settings: DashboardSettings;
   saveSettings(): Promise<void>;
+  saveFilters(): Promise<void>;
   refreshViews(): void;
 }
 

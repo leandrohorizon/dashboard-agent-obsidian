@@ -6,10 +6,11 @@ import {
   type DashboardSettings,
   type SettingsHost,
 } from './settings';
+import { parseFilterRules } from './shared/filters';
 import { DashboardView, VIEW_TYPE_DASHBOARD } from './views/dashboardView';
 
 export default class AgentDashboardPlugin extends Plugin implements SettingsHost {
-  settings: DashboardSettings = { ...DEFAULT_SETTINGS };
+  settings: DashboardSettings = { ...DEFAULT_SETTINGS, filters: parseFilterRules(null) };
 
   private refreshHandle: number | null = null;
 
@@ -60,12 +61,17 @@ export default class AgentDashboardPlugin extends Plugin implements SettingsHost
       defaultOwner: typeof stored.defaultOwner === 'string' ? stored.defaultOwner.trim() : '',
       actionsJson:
         typeof stored.actionsJson === 'string' ? stored.actionsJson : DEFAULT_SETTINGS.actionsJson,
+      filters: parseFilterRules(stored.filters),
     };
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.scheduleRefreshViews();
+  }
+
+  async saveFilters(): Promise<void> {
+    await this.saveData(this.settings);
   }
 
   refreshViews(): void {

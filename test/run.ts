@@ -31,6 +31,23 @@ import {
   registryFromIndex,
   type ProjectIndexDeps,
 } from '../src/projects/projectIndex';
+import {
+  applyFilterRules,
+  emptyFilterRules,
+  hasActiveRules,
+  parseFilterRules,
+  setRuleOperator,
+  toggleRuleValue,
+  legacyRule,
+  ruleSummary,
+  searchOptions,
+  statesSummary,
+  matchesRule,
+  emptyResultKind,
+  EMPTY_RESULT_MESSAGES,
+  shownStates,
+  type FilterRule,
+} from '../src/shared/filters';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -876,6 +893,166 @@ equal('ignora caminho vazio', addUniquePath([workspaceRoot], '   ', settingsHome
 if (process.platform === 'win32') {
   equal('ignora pasta repetida com caixa diferente no Windows', addUniquePath(['C:\\Dev'], 'c:\\dev', settingsHome), null);
 }
+
+
+const filterCard = (name: string, repo: string | null, feature: string | null): BoardCard =>
+  ({ basename: name, repo, feature }) as BoardCard;
+const cardA = filterCard('a', 'github.com/org/alpha', 'login');
+const cardB = filterCard('b', 'github.com/org/beta', 'login');
+const cardC = filterCard('c', 'github.com/org/alpha', 'pagamento');
+const cardSemFeature = filterCard('d', 'github.com/org/beta', null);
+const cardSemProjeto = filterCard('e', null, null);
+const allFilterCards = [cardA, cardB, cardC, cardSemFeature, cardSemProjeto];
+const names = (cards: BoardCard[]): string => cards.map((card) => card.basename).join('');
+const featureRule = (operator: FilterRule['operator'], values: string[] = []): FilterRule => ({
+  field: 'feature',
+  operator,
+  values,
+});
+
+equal('Contém com um valor', names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login'])))), 'ab');
+equal(
+  'Contém com vários valores casa qualquer um',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login', 'pagamento'])))),
+  'abc',
+);
+equal(
+  'Contém não casa card sem o campo',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login', 'pagamento'])))).includes('d'),
+  false,
+);
+equal(
+  'Não contém mantém o card sem o campo',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['login'])))),
+  'cde',
+);
+equal(
+  'Não contém com vários valores exclui todos eles',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['login', 'pagamento'])))),
+  'de',
+);
+equal('Está vazio pega só quem não tem o campo', names(allFilterCards.filter((card) => matchesRule(card, featureRule('isEmpty')))), 'de');
+equal('Não está vazio pega só quem tem o campo', names(allFilterCards.filter((card) => matchesRule(card, featureRule('isNotEmpty')))), 'abc');
+equal(
+  'Está vazio ignora valores marcados',
+  names(allFilterCards.filter((card) => matchesRule(card, featureRule('isEmpty', ['login'])))),
+  'de',
+);
+equal('Contém sem valores não filtra', names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains')))), 'abcde');
+equal('Não contém sem valores não filtra', names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains')))), 'abcde');
+equal('Não contém valor inexistente mantém todos', names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['fantasma'])))), 'abcde');
+
+const combined = emptyFilterRules();
+combined.project = { field: 'project', operator: 'contains', values: ['github.com/org/alpha'] };
+combined.feature = featureRule('notContains', ['login']);
+equal('regras de campos diferentes se compõem', names(applyFilterRules(allFilterCards, combined)), 'c');
+equal('sem regras ativas nada é filtrado', names(applyFilterRules(allFilterCards, emptyFilterRules())), 'abcde');
+equal('regra Está vazio conta como ativa', hasActiveRules({ ...emptyFilterRules(), feature: featureRule('isEmpty') }), true);
+equal('regras vazias não contam como ativas', hasActiveRules(emptyFilterRules()), false);
+equal('projeto Está vazio acha o card sem projeto', names(applyFilterRules(allFilterCards, { ...emptyFilterRules(), project: { field: 'project', operator: 'isEmpty', values: [] } })), 'e');
+
+equal('marcar valor acrescenta', toggleRuleValue(featureRule('contains', ['login']), 'pagamento').values, ['login', 'pagamento']);
+equal('marcar de novo remove', toggleRuleValue(featureRule('contains', ['login']), 'login').values, []);
+equal('trocar operador preserva os valores', setRuleOperator(featureRule('contains', ['login']), 'notContains').values, ['login']);
+
+const persisted = parseFilterRules(JSON.parse(JSON.stringify(combined)));
+equal('regras salvas voltam iguais', persisted, combined);
+equal('dado ausente volta ao padrão', parseFilterRules(undefined), emptyFilterRules());
+equal('dado corrompido volta ao padrão', parseFilterRules('lixo'), emptyFilterRules());
+equal(
+  'operador inválido cai em Contém',
+  parseFilterRules({ feature: { operator: 'igual', values: ['x'] } }).feature,
+  featureRule('contains', ['x']),
+);
+equal(
+  'valores inválidos e repetidos são descartados',
+  parseFilterRules({ feature: { operator: 'contains', values: ['x', 3, 'x', null] } }).feature.values,
+  ['x'],
+);
+equal(
+  'campo desconhecido é ignorado',
+  parseFilterRules({ prioridade: { operator: 'contains', values: ['x'] } }),
+  emptyFilterRules(),
+);
+equal(
+  'data.json só com projeto e feature ganha tipo e owner vazios',
+  parseFilterRules({ project: { operator: 'contains', values: ['a'] }, feature: { operator: 'isEmpty', values: [] } }),
+  {
+    ...emptyFilterRules(),
+    project: { field: 'project', operator: 'contains', values: ['a'] },
+    feature: { field: 'feature', operator: 'isEmpty', values: [] },
+  },
+);
+equal('tipo antigo vira regra Contém', parseFilterRules({ workType: 'report' }).workType, {
+  field: 'workType',
+  operator: 'contains',
+  values: ['report'],
+});
+equal('owner antigo vira regra Contém', parseFilterRules({ owner: 'ana' }).owner, {
+  field: 'owner',
+  operator: 'contains',
+  values: ['ana'],
+});
+equal('owner antigo "sem owner" vira Está vazio', parseFilterRules({ owner: '__none__' }).owner, {
+  field: 'owner',
+  operator: 'isEmpty',
+  values: [],
+});
+equal('tipo antigo "todos" vira regra inativa', parseFilterRules({ workType: '' }).workType, emptyFilterRules().workType);
+equal('legacyRule apara espaços', legacyRule('owner', '  bia ').values, ['bia']);
+equal('regras de tipo e owner sobrevivem ao salvar', parseFilterRules(JSON.parse(JSON.stringify({
+  ...emptyFilterRules(),
+  workType: { field: 'workType', operator: 'notContains', values: ['epic'] },
+  owner: { field: 'owner', operator: 'isNotEmpty', values: [] },
+}))).owner.operator, 'isNotEmpty');
+
+const typedCard = (name: string, workType: string, owner: string | null): BoardCard =>
+  ({ basename: name, repo: null, feature: null, workType, owner }) as BoardCard;
+const typedCards = [typedCard('a', 'implementation', 'ana'), typedCard('b', 'report', null), typedCard('c', 'epic', 'bia')];
+equal('tipo Contém filtra pelo work_type', names(applyFilterRules(typedCards, { ...emptyFilterRules(), workType: { field: 'workType', operator: 'contains', values: ['report', 'epic'] } })), 'bc');
+equal('owner Está vazio acha o card sem owner', names(applyFilterRules(typedCards, { ...emptyFilterRules(), owner: { field: 'owner', operator: 'isEmpty', values: [] } })), 'b');
+equal('owner Não contém mantém quem não tem owner', names(applyFilterRules(typedCards, { ...emptyFilterRules(), owner: { field: 'owner', operator: 'notContains', values: ['ana'] } })), 'bc');
+
+const projectRule = (operator: FilterRule['operator'], values: string[] = []): FilterRule => ({ field: 'project', operator, values });
+equal('resumo inativo mostra só o nome do campo', ruleSummary(projectRule('contains')), 'Projeto');
+equal('resumo com um valor mostra o valor', ruleSummary(projectRule('contains', ['agent_obsidian'])), 'Projeto: agent_obsidian');
+equal('resumo usa o rótulo do valor', ruleSummary(projectRule('contains', ['github.com/org/alpha']), () => 'alpha'), 'Projeto: alpha');
+equal('resumo com vários valores conta os selecionados', ruleSummary(projectRule('contains', ['a', 'b'])), 'Projeto: 2 selecionados');
+equal('resumo de Não contém com um valor', ruleSummary(projectRule('notContains', ['a'])), 'Projeto: exceto a');
+equal('resumo de Não contém com vários valores', ruleSummary(projectRule('notContains', ['a', 'b', 'c'])), 'Projeto: exceto 3 selecionados');
+equal('resumo de Está vazio', ruleSummary(projectRule('isEmpty', ['a'])), 'Projeto: está vazio');
+equal('resumo de Não está vazio', ruleSummary(projectRule('isNotEmpty')), 'Projeto: não está vazio');
+equal('resumo de owner vazio', ruleSummary({ field: 'owner', operator: 'isEmpty', values: [] }), 'Owner: está vazio');
+equal('resumo de tipo', ruleSummary({ field: 'workType', operator: 'contains', values: ['report'] }), 'Tipo: report');
+
+const popoverOptions = [
+  { value: 'github.com/org/agent_obsidian', label: 'agent_obsidian' },
+  { value: 'github.com/org/coffer', label: 'coffer' },
+  { value: 'notificação', label: 'notificação' },
+];
+equal('busca vazia mostra tudo', searchOptions(popoverOptions, '  ').length, 3);
+equal('busca ignora maiúsculas', searchOptions(popoverOptions, 'COF').map((option) => option.label), ['coffer']);
+equal('busca ignora acentos', searchOptions(popoverOptions, 'notificacao').map((option) => option.label), ['notificação']);
+equal('busca também casa o valor completo', searchOptions(popoverOptions, 'org/agent').map((option) => option.label), ['agent_obsidian']);
+equal('busca sem correspondência fica vazia', searchOptions(popoverOptions, 'zzz'), []);
+
+equal('todos os estados marcados', statesSummary(6, 6), 'Estados: todos');
+equal('parte dos estados marcados', statesSummary(6, 3), 'Estados: 3 de 6');
+equal('nenhum estado marcado', statesSummary(6, 0), 'Estados: nenhum');
+equal('estados conta só as pastas existentes', statesSummary(4, shownStates(['0.backlog', '1.not_started', '2.in_progress', '4.done'], new Set(['0.backlog', '3.in_review'])).length), 'Estados: 1 de 4');
+
+
+equal('nenhum estado marcado avisa mesmo com cards', emptyResultKind(0, 5), 'no-states');
+equal('nenhum estado marcado avisa sem cards', emptyResultKind(0, 0), 'no-states');
+equal('busca sem resultado mostra o aviso de nenhum card', emptyResultKind(3, 0), 'no-match');
+equal('resultado com cards não mostra aviso', emptyResultKind(3, 2), null);
+check('mensagem de busca sem resultado diz nenhum card encontrado', EMPTY_RESULT_MESSAGES['no-match'].includes('nenhum card encontrado'));
+check('mensagem de nenhum estado continua a decisão registrada', EMPTY_RESULT_MESSAGES['no-states'].startsWith('nenhum estado selecionado'));
+const allStatesList = ['0.backlog', '1.not_started', '2.in_progress'] as const;
+equal('estado desligado some das colunas do Kanban', shownStates(allStatesList, new Set(['0.backlog', '2.in_progress'])), ['0.backlog', '2.in_progress']);
+equal('colunas seguem a ordem do board, não a do clique', shownStates(allStatesList, new Set(['2.in_progress', '0.backlog'])), ['0.backlog', '2.in_progress']);
+equal('sem estado marcado não há colunas', shownStates(allStatesList, new Set()), []);
+equal('todos os estados marcados mostram todas as colunas', shownStates(allStatesList, new Set(allStatesList)), [...allStatesList]);
 
 const total = passed + failures.length;
 if (failures.length > 0) {

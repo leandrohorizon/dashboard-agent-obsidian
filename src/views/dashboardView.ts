@@ -20,6 +20,31 @@ import {
   type DateField,
 } from '../shared/types';
 import { formatDateValue, isOnOrAfter, parseDateValue, sortWithEmptyLast } from '../shared/dates';
+import {
+  FIELD_LABELS,
+  FILTER_FIELDS,
+  FILTER_OPERATORS,
+  EMPTY_RESULT_MESSAGES,
+  OPERATOR_LABELS,
+  applyFilterRules,
+  cardFieldValues,
+  emptyFilterRules,
+  emptyResultKind,
+  hasActiveRules,
+  isRuleActive,
+  ruleSummary,
+  searchOptions,
+  shownStates,
+  statesSummary,
+  operatorNeedsValues,
+  setRuleOperator,
+  toggleRuleValue,
+  type FilterField,
+  type FilterOperator,
+  type FilterOption,
+  type FilterRule,
+} from '../shared/filters';
+import { stateHint, stateLabel } from '../shared/labels';
 import { isDivergent } from '../shared/status';
 import { classifyLink, describeLinkKind, type LinkContext } from '../shared/links';
 import { highestSeverity, validateCard, type Issue } from '../shared/validation';
@@ -68,6 +93,7 @@ const TEXT_FILTER_DEBOUNCE_MS = 150;
 type ViewMode = 'board' | 'list' | 'projects';
 type SinceField = DateField | 'mtime';
 type SortField = DateField | 'mtime' | 'title' | 'project' | 'owner' | 'state';
+type FilterKey = FilterField | 'states';
 
 interface ProjectStatus {
   entry: ProjectEntry;
@@ -130,10 +156,11 @@ export class DashboardView extends ItemView {
   private refreshHandle: number | null = null;
   private textFilterHandle: number | null = null;
 
-  private filterProject = '';
-  private filterFeature = '';
-  private filterWorkType = '';
-  private filterOwner = '';
+  private openFilter: FilterKey | null = null;
+  private popoverEl: HTMLElement | null = null;
+  private popoverQuery = '';
+  private pendingFocus: FocusSnapshot | null = null;
+  private readonly filterButtons = new Map<FilterKey, HTMLElement>();
   private filterStates = new Set<CardState>(CARD_STATES);
   private filterText = '';
   private filterSince = '';
@@ -161,6 +188,9 @@ export class DashboardView extends ItemView {
   async onOpen(): Promise<void> {
     this.contentEl.addClass('aob-root');
     this.registerVaultEvents();
+    const doc = this.contentEl.ownerDocument;
+    this.registerDomEvent(doc, 'mousedown', (event) => this.handleDocumentPointer(event));
+    this.registerDomEvent(doc, 'keydown', (event) => this.handleDocumentKey(event));
     await this.refresh();
   }
 
@@ -312,7 +342,19 @@ export class DashboardView extends ItemView {
   private render(): void {
     this.cancelTextFilter();
     const root = this.contentEl;
+    const focus = captureFocus(root) ?? this.pendingFocus;
+    this.pendingFocus = null;
+    this.popoverEl = null;
+    if (this.mode === 'projects' || this.fatalError !== null) this.openFilter = null;
     root.empty();
+    try {
+      this.renderContent(root);
+    } finally {
+      if (!restoreFocus(root, focus) && this.loading) this.pendingFocus = focus;
+    }
+  }
+
+  private renderContent(root: HTMLElement): void {
     this.renderHeader(root);
 
     if (this.loading) {
@@ -383,53 +425,19 @@ export class DashboardView extends ItemView {
   private renderFilters(parent: HTMLElement): void {
     if (this.scan === null) return;
     const bar = parent.createDiv({ cls: 'aob-filters' });
+    this.filterButtons.clear();
 
-    this.renderSelect(bar, 'Projeto', [
-      { value: '', label: 'todos' },
-      { value: '__none__', label: 'sem projeto' },
-      ...projectFilterOptions(uniqueValues(this.scan.cards.map((card) => card.repo))),
-    ], this.filterProject, (value) => {
-      this.filterProject = value;
-      this.render();
-    });
+    for (const key of [...FILTER_FIELDS, 'states'] as FilterKey[]) {
+      const anchor = bar.createDiv({ cls: 'aob-filter-anchor', attr: { 'data-filter': key } });
+      const button = anchor.createEl('button', { cls: 'aob-filter-button', attr: { 'aria-haspopup': 'dialog' } });
+      button.addEventListener('click', () => this.togglePopover(key));
+      this.filterButtons.set(key, button);
+    }
+    this.updateFilterButtons();
 
-    this.renderSelect(bar, 'Feature', [
-      { value: '', label: 'todas' },
-      { value: '__none__', label: 'sem feature' },
-      ...uniqueValues(this.scan.cards.map((card) => card.feature)).map((value) => ({
-        value,
-        label: value,
-      })),
-    ], this.filterFeature, (value) => {
-      this.filterFeature = value;
-      this.render();
-    });
-
-    this.renderSelect(bar, 'Tipo', [
-      { value: '', label: 'todos' },
-      ...uniqueValues([...WORK_TYPES, ...this.scan.cards.map((card) => card.workType)]).map((value) => ({
-        value,
-        label: value,
-      })),
-    ], this.filterWorkType, (value) => {
-      this.filterWorkType = value;
-      this.render();
-    });
-
-    this.renderSelect(bar, 'Owner', [
-      { value: '', label: 'todos' },
-      { value: '__none__', label: 'sem owner' },
-      ...uniqueValues(this.scan.cards.map((card) => card.owner)).map((value) => ({
-        value,
-        label: value,
-      })),
-    ], this.filterOwner, (value) => {
-      this.filterOwner = value;
-      this.render();
-    });
-
-    const text = bar.createEl('input', { cls: 'aob-input', type: 'search' });
-    text.placeholder = 'título ou descrição';
+    const text = bar.createEl('input', { cls: 'aob-input aob-search', type: 'search' });
+    text.placeholder = 'buscar título ou descrição';
+    text.setAttribute('data-focus-key', 'search');
     text.value = this.filterText;
     text.addEventListener('input', () => {
       this.filterText = text.value;
@@ -444,51 +452,36 @@ export class DashboardView extends ItemView {
     sinceField.value = this.filterSinceField;
     sinceField.addEventListener('change', () => {
       this.filterSinceField = sinceField.value as SinceField;
-      this.render();
+      this.renderBodyOnly();
     });
 
     const sinceInput = since.createEl('input', { cls: 'aob-input', type: 'date' });
     sinceInput.value = this.filterSince;
     sinceInput.addEventListener('change', () => {
       this.filterSince = sinceInput.value;
-      this.render();
+      this.renderBodyOnly();
     });
-
-    const states = bar.createDiv({ cls: 'aob-states' });
-
-    const allStates = states.createEl('button', { cls: 'aob-states-action', text: 'todos' });
-    allStates.setAttribute('aria-label', 'Selecionar todos os estados');
-    allStates.addEventListener('click', () => this.selectAllStates());
-
-    for (const state of this.scan.existingStates) {
-      const chip = states.createEl('button', {
-        cls: this.filterStates.has(state) ? 'aob-chip is-active' : 'aob-chip',
-        text: state,
-      });
-      chip.addEventListener('click', () => {
-        if (this.filterStates.has(state)) this.filterStates.delete(state);
-        else this.filterStates.add(state);
-        this.render();
-      });
-    }
-
-    const noStates = states.createEl('button', { cls: 'aob-states-action', text: 'limpar' });
-    noStates.setAttribute('aria-label', 'Limpar a seleção de estados');
-    noStates.addEventListener('click', () => this.clearStateFilter());
 
     this.renderSelect(bar, 'Ordenar por', (Object.keys(SORT_LABELS) as SortField[]).map((field) => ({
       value: field,
       label: SORT_LABELS[field],
     })), this.sortField, (value) => {
       this.sortField = value as SortField;
-      this.render();
+      this.renderBodyOnly();
     });
 
-    const direction = bar.createEl('button', { cls: 'aob-button', text: this.sortDirection === 'desc' ? '↓' : '↑' });
+    const direction = bar.createEl('button', {
+      cls: 'aob-button aob-sort-direction',
+      text: this.sortDirection === 'desc' ? '↓' : '↑',
+      attr: { 'aria-label': 'Inverter a ordem' },
+    });
     direction.addEventListener('click', () => {
       this.sortDirection = this.sortDirection === 'desc' ? 'asc' : 'desc';
-      this.render();
+      direction.setText(this.sortDirection === 'desc' ? '↓' : '↑');
+      this.renderBodyOnly();
     });
+
+    if (this.openFilter !== null) this.openPopover(this.openFilter);
   }
 
   private renderSelect(
@@ -504,6 +497,198 @@ export class DashboardView extends ItemView {
     for (const option of options) select.createEl('option', { value: option.value, text: option.label });
     select.value = current;
     select.addEventListener('change', () => onChange(select.value));
+  }
+
+  private updateFilterButtons(): void {
+    if (this.scan === null) return;
+    for (const field of FILTER_FIELDS) {
+      const button = this.filterButtons.get(field);
+      if (button === undefined) continue;
+      const rule = this.host.settings.filters[field];
+      const labels = new Map(this.ruleOptions(field).map((option) => [option.value, option.label]));
+      button.setText(ruleSummary(rule, (value) => labels.get(value) ?? value));
+      button.toggleClass('is-active', isRuleActive(rule));
+      button.setAttribute('aria-expanded', String(this.openFilter === field));
+    }
+    const states = this.filterButtons.get('states');
+    if (states !== undefined) {
+      const existing = this.scan.existingStates;
+      const shown = shownStates(existing, this.filterStates).length;
+      states.setText(statesSummary(existing.length, shown));
+      states.toggleClass('is-active', shown < existing.length);
+      states.setAttribute('aria-expanded', String(this.openFilter === 'states'));
+    }
+  }
+
+  private togglePopover(key: FilterKey): void {
+    const opening = this.openFilter !== key;
+    this.closePopover();
+    if (!opening) return;
+    this.openFilter = key;
+    this.popoverQuery = '';
+    this.openPopover(key);
+    this.popoverEl?.querySelector<HTMLElement>('.aob-popover-search:not(.aob-hidden), input[type="checkbox"], select')?.focus();
+  }
+
+  private closePopover(returnFocus = false): void {
+    const key = this.openFilter;
+    this.popoverEl?.remove();
+    this.popoverEl = null;
+    this.openFilter = null;
+    this.updateFilterButtons();
+    if (returnFocus && key !== null) this.filterButtons.get(key)?.focus();
+  }
+
+  private openPopover(key: FilterKey): void {
+    const anchor = this.filterButtons.get(key)?.parentElement;
+    if (!(anchor instanceof HTMLElement)) {
+      this.openFilter = null;
+      return;
+    }
+    this.popoverEl?.remove();
+    const popover = anchor.createDiv({ cls: 'aob-popover', attr: { role: 'dialog', 'aria-label': key } });
+    this.popoverEl = popover;
+    if (key === 'states') this.renderStatesPopover(popover);
+    else this.renderRulePopover(popover, key);
+    this.updateFilterButtons();
+
+    const overflow = popover.getBoundingClientRect().right - this.contentEl.getBoundingClientRect().right;
+    if (overflow > 0) popover.addClass('is-right-aligned');
+  }
+
+  private handleDocumentPointer(event: MouseEvent): void {
+    if (this.popoverEl === null) return;
+    const target = event.target;
+    if (!(target instanceof Node)) return;
+    if (this.popoverEl.parentElement?.contains(target)) return;
+    this.closePopover();
+  }
+
+  private handleDocumentKey(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || this.popoverEl === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closePopover(true);
+  }
+
+  private renderRulePopover(popover: HTMLElement, field: FilterField): void {
+    const header = popover.createDiv({ cls: 'aob-popover-header' });
+    header.createSpan({ cls: 'aob-popover-title', text: FIELD_LABELS[field] });
+    const operator = header.createEl('select', { cls: 'aob-select aob-popover-operator', attr: { 'aria-label': 'Operador' } });
+    for (const option of FILTER_OPERATORS) {
+      operator.createEl('option', { value: option, text: OPERATOR_LABELS[option] });
+    }
+    operator.value = this.host.settings.filters[field].operator;
+    const clear = header.createEl('button', { cls: 'aob-popover-link aob-popover-clear', text: 'Limpar' });
+
+    const search = popover.createEl('input', { cls: 'aob-input aob-popover-search', type: 'search' });
+    search.placeholder = `buscar ${FIELD_LABELS[field].toLowerCase()}`;
+    search.setAttribute('data-focus-key', 'popover-search');
+    search.value = this.popoverQuery;
+    const list = popover.createDiv({ cls: 'aob-popover-list' });
+    const hint = popover.createDiv({ cls: 'aob-popover-hint' });
+
+    const refreshList = (): void => {
+      const rule = this.host.settings.filters[field];
+      const needsValues = operatorNeedsValues(rule.operator);
+      search.toggleClass('aob-hidden', !needsValues);
+      list.toggleClass('aob-hidden', !needsValues);
+      hint.toggleClass('aob-hidden', needsValues);
+      hint.setText(needsValues ? '' : `"${OPERATOR_LABELS[rule.operator]}" não usa valores`);
+      list.empty();
+      if (!needsValues) return;
+      const options = searchOptions(this.ruleOptions(field), this.popoverQuery);
+      if (options.length === 0) {
+        list.createDiv({ cls: 'aob-popover-empty', text: 'nada encontrado' });
+        return;
+      }
+      for (const option of options) {
+        const row = list.createEl('label', { cls: 'aob-popover-option', attr: { title: option.value } });
+        const box = row.createEl('input', { type: 'checkbox', attr: { 'data-value': option.value } });
+        box.checked = rule.values.includes(option.value);
+        row.createSpan({ text: option.label });
+        box.addEventListener('change', () => {
+          this.applyRule(toggleRuleValue(this.host.settings.filters[field], option.value));
+        });
+      }
+    };
+
+    operator.addEventListener('change', () => {
+      this.applyRule(setRuleOperator(this.host.settings.filters[field], operator.value as FilterOperator));
+      refreshList();
+    });
+    clear.addEventListener('click', () => {
+      this.applyRule(emptyFilterRules()[field]);
+      operator.value = this.host.settings.filters[field].operator;
+      this.popoverQuery = '';
+      search.value = '';
+      refreshList();
+    });
+    search.addEventListener('input', () => {
+      this.popoverQuery = search.value;
+      refreshList();
+    });
+    refreshList();
+  }
+
+  private renderStatesPopover(popover: HTMLElement): void {
+    if (this.scan === null) return;
+    const existing = this.scan.existingStates;
+    const header = popover.createDiv({ cls: 'aob-popover-header' });
+    header.createSpan({ cls: 'aob-popover-title', text: 'Estados' });
+    const all = header.createEl('button', { cls: 'aob-popover-link aob-states-action', text: 'todos' });
+    all.setAttribute('aria-label', 'Mostrar todos os estados');
+    const none = header.createEl('button', { cls: 'aob-popover-link aob-states-action', text: 'nenhum' });
+    none.setAttribute('aria-label', 'Esconder todos os estados');
+    const list = popover.createDiv({ cls: 'aob-popover-list' });
+
+    const refreshList = (): void => {
+      list.empty();
+      for (const state of existing) {
+        const row = list.createEl('label', { cls: 'aob-popover-option', attr: { title: stateHint(state) } });
+        const box = row.createEl('input', { type: 'checkbox', attr: { 'data-state': state } });
+        box.checked = this.filterStates.has(state);
+        row.createSpan({ text: stateLabel(state) });
+        box.addEventListener('change', () => {
+          if (box.checked) this.filterStates.add(state);
+          else this.filterStates.delete(state);
+          this.applyStates();
+        });
+      }
+    };
+
+    all.addEventListener('click', () => {
+      this.filterStates = new Set(existing);
+      this.applyStates();
+      refreshList();
+    });
+    none.addEventListener('click', () => {
+      this.filterStates = new Set();
+      this.applyStates();
+      refreshList();
+    });
+    refreshList();
+  }
+
+  private ruleOptions(field: FilterField): FilterOption[] {
+    if (this.scan === null) return [];
+    const rule = this.host.settings.filters[field];
+    const fromCards = this.scan.cards.map((card) => cardFieldValues(card, field)[0] ?? null);
+    const present = uniqueValues(field === 'workType' ? [...WORK_TYPES, ...fromCards] : fromCards);
+    const values = [...present, ...rule.values.filter((value) => !present.includes(value))];
+    return field === 'project' ? projectFilterOptions(values) : values.map((value) => ({ value, label: value }));
+  }
+
+  private applyRule(rule: FilterRule): void {
+    this.host.settings.filters[rule.field] = rule;
+    void this.host.saveFilters();
+    this.updateFilterButtons();
+    this.renderBodyOnly();
+  }
+
+  private applyStates(): void {
+    this.updateFilterButtons();
+    this.renderBodyOnly();
   }
 
   private renderBodyOnly(): void {
@@ -537,14 +722,34 @@ export class DashboardView extends ItemView {
     this.textFilterHandle = null;
   }
 
-  private selectAllStates(): void {
-    if (this.scan === null) return;
-    this.filterStates = new Set(this.scan.existingStates);
-    this.render();
+  private renderEmptyResult(parent: HTMLElement, visibleCardCount: number): boolean {
+    const kind = emptyResultKind(this.filterStates.size, visibleCardCount);
+    if (kind === null) return false;
+    const box = parent.createDiv({ cls: 'aob-empty', text: EMPTY_RESULT_MESSAGES[kind] });
+    if (kind === 'no-match' && this.hasNarrowingFilters()) {
+      const reset = box.createEl('button', { cls: 'aob-button aob-reset-filters', text: 'limpar filtros' });
+      reset.addEventListener('click', () => this.resetFilters());
+    }
+    return true;
   }
 
-  private clearStateFilter(): void {
-    this.filterStates = new Set();
+  private hasNarrowingFilters(): boolean {
+    if (this.scan === null) return false;
+    return (
+      hasActiveRules(this.host.settings.filters) ||
+      this.filterText.trim() !== '' ||
+      this.filterSince !== '' ||
+      this.filterStates.size < this.scan.existingStates.length
+    );
+  }
+
+  private resetFilters(): void {
+    if (this.scan === null) return;
+    this.host.settings.filters = emptyFilterRules();
+    void this.host.saveFilters();
+    this.filterText = '';
+    this.filterSince = '';
+    this.filterStates = new Set(this.scan.existingStates);
     this.render();
   }
 
@@ -553,16 +758,7 @@ export class DashboardView extends ItemView {
 
     let cards = this.scan.cards.filter((card) => this.filterStates.has(card.state));
 
-    if (this.filterProject === '__none__') cards = cards.filter((card) => card.repo === null);
-    else if (this.filterProject !== '') cards = cards.filter((card) => card.repo === this.filterProject);
-
-    if (this.filterFeature === '__none__') cards = cards.filter((card) => card.feature === null);
-    else if (this.filterFeature !== '') cards = cards.filter((card) => card.feature === this.filterFeature);
-
-    if (this.filterWorkType !== '') cards = cards.filter((card) => card.workType === this.filterWorkType);
-
-    if (this.filterOwner === '__none__') cards = cards.filter((card) => card.owner === null);
-    else if (this.filterOwner !== '') cards = cards.filter((card) => card.owner === this.filterOwner);
+    cards = applyFilterRules(cards, this.host.settings.filters);
 
     if (this.filterText.trim() !== '') {
       const needle = this.filterText.trim().toLowerCase();
@@ -629,17 +825,11 @@ export class DashboardView extends ItemView {
     if (this.scan === null) return;
     const cards = this.visibleCards();
 
-    if (this.filterStates.size === 0) {
-      parent.createDiv({
-        cls: 'aob-empty',
-        text: 'nenhum estado selecionado — use "todos" ou clique em um estado',
-      });
-      return;
-    }
+    if (this.renderEmptyResult(parent, cards.length)) return;
 
     const board = parent.createDiv({ cls: 'aob-kanban' });
 
-    for (const state of this.scan.existingStates) {
+    for (const state of shownStates(this.scan.existingStates, this.filterStates)) {
       const column = board.createDiv({ cls: 'aob-column' });
       const inColumn = cards.filter((card) => card.state === state);
       const header = column.createDiv({ cls: 'aob-column-header' });
@@ -734,13 +924,7 @@ export class DashboardView extends ItemView {
       });
     }
 
-    if (cards.length === 0) {
-      const text =
-        this.filterStates.size === 0
-          ? 'nenhum estado selecionado — use "todos" ou clique em um estado'
-          : 'nenhum card com esses filtros';
-      parent.createDiv({ cls: 'aob-empty', text });
-    }
+    this.renderEmptyResult(parent, cards.length);
   }
 
   private renderDetail(parent: HTMLElement): void {
@@ -1350,6 +1534,29 @@ function uniqueValues(values: Array<string | null>): string[] {
   return [...new Set(values.filter((value): value is string => value !== null))].sort((left, right) =>
     left.localeCompare(right),
   );
+}
+
+interface FocusSnapshot {
+  key: string;
+  start: number | null;
+  end: number | null;
+}
+
+function captureFocus(root: HTMLElement): FocusSnapshot | null {
+  const active = root.ownerDocument.activeElement;
+  if (!(active instanceof HTMLInputElement) || !root.contains(active)) return null;
+  const key = active.getAttribute('data-focus-key');
+  if (key === null) return null;
+  return { key, start: active.selectionStart, end: active.selectionEnd };
+}
+
+function restoreFocus(root: HTMLElement, snapshot: FocusSnapshot | null): boolean {
+  if (snapshot === null) return false;
+  const input = root.querySelector(`input[data-focus-key="${snapshot.key}"]`);
+  if (!(input instanceof HTMLInputElement)) return false;
+  input.focus();
+  if (snapshot.start !== null && snapshot.end !== null) input.setSelectionRange(snapshot.start, snapshot.end);
+  return true;
 }
 
 function isoFromTime(time: number): string {

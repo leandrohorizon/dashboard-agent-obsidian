@@ -112,15 +112,24 @@ Placeholders disponíveis: `{{path}}`, `{{name}}`, `{{link}}`, `{{wikilink}}`,
 ## Filtros
 
 Kanban e lista compartilham a mesma barra: projeto, feature, **tipo**, **owner**,
-texto (título e `Descrição`), data e estados.
+estados, texto (título e `Descrição`), data e ordenação.
 
+- **Projeto, Feature, Tipo e Owner** são um botão cada, que resume o filtro
+  ("Projeto", "Projeto: alpha", "Projeto: 2 selecionados", "Owner: está vazio")
+  e fica destacado quando ativo. O botão abre um popover com o operador
+  (Contém, Não contém, Está vazio, Não está vazio), uma busca e a lista de
+  valores com seleção múltipla; **Limpar** zera aquele filtro. Muda na hora;
+  fecha com clique fora ou Escape. Esses quatro filtros ficam salvos nas
+  settings (`filters`).
+- **Estados** mostra "todos" ou "N de M" e abre a lista de estados com
+  **todos** e **nenhum**; o Kanban só desenha as colunas marcadas.
 - **Tipo** é o `work_type` do card. Card sem `work_type` conta como
   `implementation`; valor fora dos cinco tipos aparece no filtro como está e vira
   erro na validação do card. O badge do tipo só aparece nos cards que não são
   `implementation`.
 - **Owner** é o `owner:` do card; vazio, vale o `pr_author` gravado pelo
-  `/review-pr`, para os cards antigos entrarem no filtro sem migração. **sem
-  owner** lista os cards sem nenhum dos dois. A ordenação também aceita owner.
+  `/review-pr`, para os cards antigos entrarem no filtro sem migração. **Está
+  vazio** lista os cards sem nenhum dos dois. A ordenação também aceita owner.
 - O card criado pelo dashboard recebe o **Owner padrão** das settings quando o
   template tem a chave `owner:`; o plugin não executa `gh` para descobrir o login.
 
