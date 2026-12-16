@@ -500,7 +500,8 @@ async function main() {
     const label = button.textContent;
     button.click();
     await new Promise((resolve) => window.setTimeout(resolve, 10));
-    check('botão nomeia o verbo Copiar', label.startsWith('Copiar — '), label);
+    check('botão nomeia o verbo Copiar', label.startsWith('Copiar para colar no agente — '), label);
+    check('botão mostra Copiado após clicar', button.textContent.startsWith('Copiado'), button.textContent);
     check('clipboard recebeu o texto', clipboard.length === 1, JSON.stringify(clipboard));
     check(
       'texto copiado é o comando configurado',

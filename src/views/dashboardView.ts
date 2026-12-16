@@ -30,6 +30,16 @@ import {
   stateWithFolder,
 } from '../shared/labels';
 import {
+  CLEAR_ACTIVE_CARD_BUTTON,
+  COPIED_LABEL,
+  COPY_SECTION_HINT,
+  clearActiveCardDialog,
+  copyButtonLabel,
+  prepareProjectDialog,
+  replaceActiveCardDialog,
+  type DialogText,
+} from '../shared/dialogTexts';
+import {
   FIELD_LABELS,
   FILTER_FIELDS,
   FILTER_OPERATORS,
@@ -1099,6 +1109,7 @@ export class DashboardView extends ItemView {
     const hasPr = card.prUrl !== null && !card.prInvalid;
     const actions = actionsForCard(this.actions, { state: card.state, hasPr });
     parent.createEl('h4', { text: 'Ações' });
+    if (actions.length > 0) parent.createDiv({ cls: 'aob-hint', text: COPY_SECTION_HINT });
 
     if (actions.length === 0) {
       parent.createDiv({ cls: 'aob-empty', text: 'nenhuma ação configurada para este estado' });
@@ -1117,9 +1128,10 @@ export class DashboardView extends ItemView {
         });
         const button = parent.createEl('button', {
           cls: 'aob-button aob-copy',
-          text: `Copiar — ${action.label}`,
+          text: copyButtonLabel(action.label),
         });
-        button.addEventListener('click', () => void this.copyAction(button, text));
+        const label = button.getText();
+        button.addEventListener('click', () => void this.copyAction(button, label, text));
       }
     }
 
@@ -1268,9 +1280,7 @@ export class DashboardView extends ItemView {
     if (replacesOther) {
       const confirmed = await confirmDestructive(
         this.app,
-        `Ativar ${card.basename} em ${status.entry.name}?`,
-        `O card ativo atual será substituído:\n${status.currentCardName}\n${status.currentCardPath ?? ''}`,
-        'Ativar',
+        replaceActiveCardDialog(card.basename, status.entry.name, status.currentCardName ?? ''),
       );
       if (!confirmed) return;
     }
@@ -1299,9 +1309,7 @@ export class DashboardView extends ItemView {
     const statePath = nodePath.join(candidate.path, '.agent_obsidian');
     const confirmed = await confirmDestructive(
       this.app,
-      `Ativar ${card.basename} em ${candidate.name}?`,
-      `O projeto ainda não tem \`.agent_obsidian\`. Ele será criado em:\n${statePath}\n\ncom este card já como ativo.`,
-      'Criar e ativar',
+      prepareProjectDialog(card.basename, candidate.name),
     );
     if (!confirmed) return;
 
@@ -1336,12 +1344,15 @@ export class DashboardView extends ItemView {
     return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(filePath)}`;
   }
 
-  private async copyAction(button: HTMLElement, text: string): Promise<void> {
+  private async copyAction(button: HTMLElement, label: string, text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
-      const previous = button.getText();
-      button.setText('Copiado');
-      window.setTimeout(() => button.setText(previous), 1500);
+      button.setText(COPIED_LABEL);
+      button.addClass('is-copied');
+      window.setTimeout(() => {
+        button.setText(label);
+        button.removeClass('is-copied');
+      }, 2000);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       new Notice(`Não foi possível copiar: ${message}\nTexto: ${text}`, 8000);
@@ -1444,7 +1455,8 @@ export class DashboardView extends ItemView {
     repair.disabled = status.exists === false || status.verdict === 'blocked';
     repair.addEventListener('click', () => void this.repairProject(status));
 
-    const clear = parent.createEl('button', { cls: 'aob-button', text: 'Limpar current_card' });
+    const dangerZone = parent.createDiv({ cls: 'aob-danger-zone' });
+    const clear = dangerZone.createEl('button', { cls: 'aob-button is-danger', text: CLEAR_ACTIVE_CARD_BUTTON });
     clear.disabled = status.currentCardName === null || status.verdict === 'blocked';
     clear.addEventListener('click', () => void this.confirmClear(status));
   }
@@ -1464,8 +1476,7 @@ export class DashboardView extends ItemView {
     const snapshot = status.snapshot;
     const confirmed = await confirmDestructive(
       this.app,
-      `Limpar current_card de ${status.entry.name}?`,
-      `Será removido: ${status.currentCardName ?? '(sem nome)'}\n${status.currentCardPath ?? ''}\n\nO restante do arquivo não muda.`,
+      clearActiveCardDialog(status.entry.name, status.currentCardName),
     );
     if (!confirmed) return;
 
@@ -1707,14 +1718,9 @@ async function openInSystem(target: string): Promise<void> {
   }
 }
 
-function confirmDestructive(
-  app: App,
-  title: string,
-  body: string,
-  confirmLabel = 'Limpar',
-): Promise<boolean> {
+function confirmDestructive(app: App, dialog: DialogText): Promise<boolean> {
   return new Promise((resolve) => {
-    const modal = new ConfirmModal(app, title, body, confirmLabel, resolve);
+    const modal = new ConfirmModal(app, dialog.title, dialog.body, dialog.confirmLabel, resolve);
     modal.open();
   });
 }
@@ -1743,10 +1749,6 @@ class ConfirmModal extends Modal {
   onOpen(): void {
     this.titleEl.setText(this.title);
     this.contentEl.createEl('p', { text: this.body });
-    this.contentEl.createEl('p', {
-      cls: 'aob-hint',
-      text: 'O arquivo `.agent_obsidian` é regravado de forma atômica; nenhuma cópia de backup é criada.',
-    });
 
     const buttons = this.contentEl.createDiv({ cls: 'aob-modal-buttons' });
     const cancel = buttons.createEl('button', { cls: 'aob-button', text: 'Cancelar' });
