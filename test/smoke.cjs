@@ -848,6 +848,50 @@ async function main() {
     baseTilesBeforeStates,
   );
 
+  const chooseFilter = (label, value) => {
+    const select = selectFor(label);
+    select.value = value;
+    select.dispatchEvent(new window.Event('change'));
+  };
+
+  const workTypeSelect = selectFor('Tipo');
+  const ownerSelect = selectFor('Owner');
+  check('filtros de tipo e owner existem', workTypeSelect !== null && ownerSelect !== null);
+  if (workTypeSelect !== null && ownerSelect !== null) {
+    const workTypeOptions = [...workTypeSelect.options].map((option) => option.value);
+    check(
+      'filtro de tipo lista os cinco work_types',
+      ['implementation', 'report', 'investigation', 'experiment', 'epic'].every((value) => workTypeOptions.includes(value)),
+      JSON.stringify(workTypeOptions),
+    );
+    const tilesWithAnyType = view.contentEl.querySelectorAll('.aob-card').length;
+    const otherTypeTiles = view.contentEl.querySelectorAll('.aob-card .aob-work-type').length;
+    chooseFilter('Tipo', 'implementation');
+    equal(
+      'filtrar por implementation esconde os cards de outros tipos',
+      JSON.stringify([view.contentEl.querySelectorAll('.aob-card').length, view.contentEl.querySelectorAll('.aob-card .aob-work-type').length]),
+      JSON.stringify([tilesWithAnyType - otherTypeTiles, 0]),
+    );
+    chooseFilter('Tipo', '');
+    equal('limpar o filtro de tipo restaura o kanban', view.contentEl.querySelectorAll('.aob-card').length, tilesWithAnyType);
+
+    const ownerOptions = [...ownerSelect.options].map((option) => option.value);
+    check('filtro de owner tem a opção sem owner', ownerOptions.includes('__none__'), JSON.stringify(ownerOptions));
+    const someOwner = ownerOptions.find((value) => value !== '' && value !== '__none__');
+    if (someOwner !== undefined) {
+      chooseFilter('Owner', someOwner);
+      const filteredByOwner = view.contentEl.querySelectorAll('.aob-card').length;
+      chooseFilter('Owner', '__none__');
+      const withoutOwner = view.contentEl.querySelectorAll('.aob-card').length;
+      chooseFilter('Owner', '');
+      check(
+        'filtrar por owner reduz o kanban',
+        filteredByOwner > 0 && filteredByOwner < tilesWithAnyType && withoutOwner < tilesWithAnyType,
+        JSON.stringify([someOwner, filteredByOwner, withoutOwner, tilesWithAnyType]),
+      );
+    }
+  }
+
   const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]')];
   check(
     'badge de projeto do card mostra só o nome do repo, com o slug no title',

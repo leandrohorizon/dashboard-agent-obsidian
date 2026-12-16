@@ -3,6 +3,7 @@ import { classifyLink } from '../src/shared/links';
 import { countTasks, extractLinks, extractSection, isEmptySection } from '../src/shared/text';
 import { parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
 import { validateCard } from '../src/shared/validation';
+import { normalizeWorkType, resolveOwner } from '../src/shared/cardMeta';
 import { DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
@@ -528,6 +529,9 @@ const baseCard: BoardCard = {
   status: normalizeStatus('In Progress'),
   feature: 'dashboard-obsidian',
   featureInvalid: false,
+  workType: 'implementation',
+  workTypeInvalid: false,
+  owner: null,
   dates: parseDateMap({ created: '2026-10-30' }, DATE_FIELDS),
   mtime: Date.UTC(2026, 9, 30),
   pendingTasks: 1,
@@ -541,6 +545,21 @@ const baseCard: BoardCard = {
 };
 
 const cardIssues = validateCard(baseCard);
+check('work_type válido não gera issue', !cardIssues.some((issue) => issue.code === 'invalid-work-type'));
+check(
+  'work_type fora da lista é erro',
+  validateCard({ ...baseCard, workType: 'feature', workTypeInvalid: true }).some(
+    (issue) => issue.code === 'invalid-work-type' && issue.severity === 'error',
+  ),
+);
+
+equal('work_type ausente conta como implementation', normalizeWorkType(undefined), { value: 'implementation', invalid: false });
+equal('work_type vazio conta como implementation', normalizeWorkType('  '), { value: 'implementation', invalid: false });
+equal('work_type válido é mantido', normalizeWorkType('epic'), { value: 'epic', invalid: false });
+equal('work_type desconhecido é sinalizado', normalizeWorkType('feature'), { value: 'feature', invalid: true });
+equal('owner preenchido vence pr_author', resolveOwner('leandrohorizon', 'outra-pessoa'), 'leandrohorizon');
+equal('owner vazio cai no pr_author', resolveOwner('', 'outra-pessoa'), 'outra-pessoa');
+equal('sem owner nem pr_author fica sem owner', resolveOwner(null, '   '), null);
 equal(
   'sem aviso de Dependências/Dependentes ausentes',
   cardIssues.filter((issue) => issue.code.startsWith('missing-dependen')).length,
@@ -596,6 +615,7 @@ const filled = fillCardTemplate(templateText, {
   status: 'In Progress',
   feature: 'dashboard-obsidian',
   created: '2026-10-30',
+  owner: 'leandrohorizon',
 });
 const filledFrontmatter = /^---\n([\s\S]*?)\n---/.exec(filled)?.[1] ?? '';
 const filledKeys = filledFrontmatter
@@ -611,6 +631,16 @@ check('work_type vem do template', filledFrontmatter.includes('work_type: implem
 check('depends_on do template preservado', filledFrontmatter.includes('depends_on:'));
 check('dependents do template preservado', filledFrontmatter.includes('dependents:'));
 check('nenhuma chave criada no frontmatter', !filledFrontmatter.includes('pr_url'));
+check('template sem owner: não ganha a chave', !filledFrontmatter.includes('owner'));
+const filledWithOwner = fillCardTemplate(templateText.replace('completed:', 'completed:\nowner:'), {
+  repo: '',
+  branch: '',
+  status: 'Not Started',
+  feature: '',
+  created: '2026-10-30',
+  owner: 'leandrohorizon',
+});
+check('template com owner: recebe o owner padrão', filledWithOwner.includes('\nowner: leandrohorizon\n'));
 equal('ordem das chaves do template preservada', filledKeys, [
   'repo',
   'branch',
@@ -631,6 +661,7 @@ equal('template sem frontmatter volta intacto', fillCardTemplate('# só corpo', 
   status: 'Not Started',
   feature: '',
   created: '2026-10-30',
+  owner: '',
 }), '# só corpo');
 equal('caminho do template por tipo', templatePathForWorkType('epic'), 'templates/card/epic.md');
 equal(

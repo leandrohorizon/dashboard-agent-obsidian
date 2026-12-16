@@ -80,6 +80,14 @@ export function validateCard(card: BoardCard): Issue[] {
     });
   }
 
+  if (card.workTypeInvalid) {
+    issues.push({
+      code: 'invalid-work-type',
+      severity: 'error',
+      message: `\`work_type: ${card.workType}\` não é um dos tipos válidos (implementation, report, investigation, experiment, epic).`,
+    });
+  }
+
   if (card.status.kind === 'missing') {
     issues.push({
       code: 'missing-status',

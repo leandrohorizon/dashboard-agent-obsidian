@@ -12,6 +12,7 @@ import { parseDateMap } from '../shared/dates';
 import { normalizeStatus } from '../shared/status';
 import { normalizeFeature } from '../shared/features';
 import { normalizeRepo } from '../shared/repo';
+import { normalizeWorkType, resolveOwner } from '../shared/cardMeta';
 import { parseCardRefs } from '../shared/cardRefs';
 
 export const BOARD_FOLDER = 'board';
@@ -65,6 +66,7 @@ async function buildCard(app: App, file: TFile, state: CardState): Promise<Board
   const tasks = countTasks(sections['Tarefas']);
   const repoRaw = typeof frontmatter?.repo === 'string' ? frontmatter.repo.trim() : '';
   const feature = normalizeFeature(frontmatter?.feature);
+  const workType = normalizeWorkType(frontmatter?.work_type);
 
   const prRaw = typeof frontmatter?.pr_url === 'string' ? frontmatter.pr_url.trim() : '';
   const prValid = prRaw !== '' && validHttpUrl(prRaw);
@@ -81,6 +83,9 @@ async function buildCard(app: App, file: TFile, state: CardState): Promise<Board
     status: normalizeStatus(frontmatter?.status),
     feature: feature.value,
     featureInvalid: feature.invalid,
+    workType: workType.value,
+    workTypeInvalid: workType.invalid,
+    owner: resolveOwner(frontmatter?.owner, frontmatter?.pr_author),
     dates: parseDateMap(frontmatter, DATE_FIELDS),
     mtime: stat?.mtime ?? file.stat.mtime,
     pendingTasks: tasks.pending,

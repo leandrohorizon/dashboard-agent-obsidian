@@ -36,8 +36,8 @@ fora do vault) e Node.js 20+ para build.
 ```bash
 npm run watch     # rebuild contínuo
 npm run verify    # typecheck + testes unitários + build + teste de integração
-npm test          # 177 verificações das funções puras
-npm run smoke     # 85 verificações de integração contra um vault real
+npm test          # 194 verificações das funções puras
+npm run smoke     # 95 verificações de integração contra um vault real
 ```
 
 O teste de integração carrega o `main.js` gerado com um `obsidian` stub e um
@@ -61,6 +61,7 @@ continua verde.
 | Raízes | diretórios cujos **filhos diretos** são projetos |
 | Projetos incluídos manualmente | projetos fora das raízes |
 | Projetos ignorados | pastas que ficam fora do painel |
+| Owner padrão | login do GitHub gravado em `owner:` nos cards criados pelo dashboard |
 | Ações de copiar | lista JSON com `id`, `label`, `states`, `text` e `onlyWithPr` opcional |
 
 Raízes, projetos incluídos e projetos ignorados são listas de pastas: cada linha
@@ -107,6 +108,21 @@ card em formato posix (`{{path}}`), para não depender da busca por nome:
 Placeholders disponíveis: `{{path}}`, `{{name}}`, `{{link}}`, `{{wikilink}}`,
 `{{pr}}`, `{{pr_url}}`, `{{project}}`, `{{feature}}` e `{{branch}}`.
 `{{project}}` é o `repo:` do card normalizado (`github.com/owner/repo`).
+
+## Filtros
+
+Kanban e lista compartilham a mesma barra: projeto, feature, **tipo**, **owner**,
+texto (título e `Descrição`), data e estados.
+
+- **Tipo** é o `work_type` do card. Card sem `work_type` conta como
+  `implementation`; valor fora dos cinco tipos aparece no filtro como está e vira
+  erro na validação do card. O badge do tipo só aparece nos cards que não são
+  `implementation`.
+- **Owner** é o `owner:` do card; vazio, vale o `pr_author` gravado pelo
+  `/review-pr`, para os cards antigos entrarem no filtro sem migração. **sem
+  owner** lista os cards sem nenhum dos dois. A ordenação também aceita owner.
+- O card criado pelo dashboard recebe o **Owner padrão** das settings quando o
+  template tem a chave `owner:`; o plugin não executa `gh` para descobrir o login.
 
 ## Ativar card
 
