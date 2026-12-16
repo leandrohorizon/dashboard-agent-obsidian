@@ -484,7 +484,7 @@ async function main() {
 
   const columns = [...view.contentEl.querySelectorAll('.aob-column')];
   const inProgressColumn = columns.find(
-    (column) => column.querySelector('.aob-column-name')?.textContent === '2.in_progress',
+    (column) => column.querySelector('.aob-column-name')?.dataset.state === '2.in_progress',
   );
   check('coluna 2.in_progress existe', inProgressColumn !== undefined);
 
@@ -525,7 +525,7 @@ async function main() {
   equal('ação de PR não aparece em card sem PR', prButtonsHere.length, 1);
 
   const reviewColumn = [...view.contentEl.querySelectorAll('.aob-column')].find(
-    (column) => column.querySelector('.aob-column-name')?.textContent === '3.in_review',
+    (column) => column.querySelector('.aob-column-name')?.dataset.state === '3.in_review',
   );
   check('coluna 3.in_review existe', reviewColumn !== undefined);
   const reviewTiles = [...reviewColumn.querySelectorAll('.aob-card')];
@@ -659,7 +659,7 @@ async function main() {
   check('popover de estados continua aberto depois do clique', popoverFor('states') !== null);
   check('botão de estados conta os marcados', /^Estados: \d+ de \d+$/.test(filterButton('states').textContent), filterButton('states').textContent);
   const statesAfterChip = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
-    (row) => row.children[2].textContent,
+    (row) => row.children[2].dataset.state,
   );
   check(
     'busca compõe com o filtro de estado',

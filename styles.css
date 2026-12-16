@@ -601,3 +601,42 @@
   display: block;
   margin: 8px auto 0;
 }
+
+.aob-input.is-invalid {
+  border-color: var(--text-error);
+}
+
+.aob-table .aob-badges {
+  display: inline-flex;
+  margin: 0 0 0 6px;
+}
+
+.aob-badge.is-work-type {
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+}
+
+.aob-badge.is-type-implementation {
+  border-color: var(--color-purple);
+  background: color-mix(in srgb, var(--color-purple) 22%, transparent);
+}
+
+.aob-badge.is-type-report {
+  border-color: var(--color-pink);
+  background: color-mix(in srgb, var(--color-pink) 22%, transparent);
+}
+
+.aob-badge.is-type-investigation {
+  border-color: var(--color-orange);
+  background: color-mix(in srgb, var(--color-orange) 22%, transparent);
+}
+
+.aob-badge.is-type-experiment {
+  border-color: var(--color-cyan);
+  background: color-mix(in srgb, var(--color-cyan) 22%, transparent);
+}
+
+.aob-badge.is-type-epic {
+  border-color: var(--color-blue);
+  background: color-mix(in srgb, var(--color-blue) 22%, transparent);
+}

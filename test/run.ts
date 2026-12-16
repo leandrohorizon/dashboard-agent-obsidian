@@ -1,10 +1,11 @@
 import * as nodePath from 'path';
 import { classifyLink } from '../src/shared/links';
 import { countTasks, extractLinks, extractSection, isEmptySection } from '../src/shared/text';
-import { parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
+import { formatDateBr, formatIsoAsBr, parseDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
+import { DATE_FIELD_LABELS, STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
 import { validateCard } from '../src/shared/validation';
 import { normalizeWorkType, resolveOwner } from '../src/shared/cardMeta';
-import { DATE_FIELDS, type BoardCard } from '../src/shared/types';
+import { CARD_STATES, DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
 import { isSentinelRepo, normalizeRepo, pickByRepo, pullRequestLabel, repoLeaf } from '../src/shared/repo';
@@ -48,6 +49,8 @@ import {
   shownStates,
   type FilterRule,
 } from '../src/shared/filters';
+import { WORK_TYPES } from '../src/shared/cardTemplate';
+import { WORK_TYPE_COLORS, isWorkType, parseWorkType, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -1053,6 +1056,52 @@ equal('estado desligado some das colunas do Kanban', shownStates(allStatesList, 
 equal('colunas seguem a ordem do board, não a do clique', shownStates(allStatesList, new Set(['2.in_progress', '0.backlog'])), ['0.backlog', '2.in_progress']);
 equal('sem estado marcado não há colunas', shownStates(allStatesList, new Set()), []);
 equal('todos os estados marcados mostram todas as colunas', shownStates(allStatesList, new Set(allStatesList)), [...allStatesList]);
+
+check('todo estado do board tem rótulo legível', CARD_STATES.every((state) => STATE_LABELS[state] !== undefined && STATE_LABELS[state] !== state));
+check('rótulos de estado são distintos', new Set(CARD_STATES.map(stateLabel)).size === CARD_STATES.length);
+equal('rótulo de 2.in_progress', stateLabel('2.in_progress'), 'Em andamento');
+equal('rótulo com a pasta ao lado', stateWithFolder('3.in_review'), 'Em revisão (3.in_review)');
+check('todo campo de data tem rótulo em português', DATE_FIELDS.every((field) => DATE_FIELD_LABELS[field].endsWith(' em')));
+equal('data ISO vira dd/mm/aaaa', formatIsoAsBr('2026-12-05'), '05/12/2026');
+equal('valor de data válido vira dd/mm/aaaa', formatDateBr(parseDateValue('2026-01-31')), '31/01/2026');
+equal('valor de data vazio vira texto vazio', formatDateBr(parseDateValue(null)), '');
+equal('dd/mm/aaaa digitado vira data válida', parseDateBr('05/12/2026'), parseDateValue('2026-12-05'));
+equal('dd/mm/aaaa com espaços é aceito', parseDateBr(' 05/12/2026 '), parseDateValue('2026-12-05'));
+equal('campo de data vazio no filtro é vazio', parseDateBr('  ').kind, 'empty');
+equal('mm/dd/aaaa impossível é inválido', parseDateBr('12/25/2026').kind, 'invalid');
+equal('dia inexistente é inválido', parseDateBr('31/02/2026').kind, 'invalid');
+equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'invalid');
+{
+  const mixed = [
+    { code: 'a', severity: 'warning' as const, message: 'primeiro aviso' },
+    { code: 'b', severity: 'error' as const, message: 'um erro' },
+    { code: 'c', severity: 'warning' as const, message: 'segundo aviso' },
+  ];
+  equal('dica do aviso lista só os avisos com o motivo', issuesHint(mixed, 'warning'), 'primeiro aviso\nsegundo aviso');
+  equal('dica da validação lista só os erros', issuesHint(mixed, 'error'), 'um erro');
+  equal('sem problemas a dica é vazia', issuesHint([], 'warning'), '');
+}
+
+{
+  const stylesheet = nodeFs.readFileSync(nodePath.join(__dirname, '..', '..', 'styles.css'), 'utf-8');
+  const colors = WORK_TYPES.map((type) => WORK_TYPE_COLORS[type]);
+  check('todo work_type válido tem cor', colors.every((color) => typeof color === 'string' && color !== ''));
+  check('cada work_type tem cor própria', new Set(colors).size === WORK_TYPES.length, colors.join(','));
+  equal('epic é azul', WORK_TYPE_COLORS.epic, 'blue');
+  for (const type of WORK_TYPES) {
+    check(`estilo do badge de ${type} existe`, stylesheet.includes(`.aob-badge.is-type-${type} {`));
+    check(`estilo de ${type} usa variável de cor do tema`, stylesheet.includes(`var(--color-${WORK_TYPE_COLORS[type]})`));
+    check(`badge de ${type} recebe a classe do tipo`, workTypeBadgeClass(type).includes(`is-type-${type}`));
+  }
+  check('work_type desconhecido fica sem cor de tipo', !workTypeBadgeClass('outro').includes('is-type-'));
+  check('implementation (padrão) não mostra badge', !showsWorkTypeBadge('implementation', false));
+  check('epic mostra badge', showsWorkTypeBadge('epic', false));
+  check('work_type inválido mostra badge de aviso', showsWorkTypeBadge('outro', true));
+  check('work_type reconhecido é válido', isWorkType('epic') && !isWorkType('outro'));
+  equal('work_type ausente vira nulo', parseWorkType(undefined), null);
+  equal('work_type vazio vira nulo', parseWorkType('  '), null);
+  equal('work_type é lido sem espaços', parseWorkType(' epic '), 'epic');
+}
 
 const total = passed + failures.length;
 if (failures.length > 0) {
