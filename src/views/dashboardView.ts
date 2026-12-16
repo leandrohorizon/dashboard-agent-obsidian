@@ -21,6 +21,7 @@ import {
   type DateField,
 } from '../shared/types';
 import { formatDateBr, formatIsoAsBr, isOnOrAfter, parseDateValue, sortWithEmptyLast } from '../shared/dates';
+import { ORIGIN_VALUES, originLabel, showsOriginBadge } from '../shared/cardMeta';
 import { showsWorkTypeBadge, workTypeBadgeClass } from '../shared/workTypes';
 import {
   ACTIVE_BADGE_HINT,
@@ -736,9 +737,13 @@ export class DashboardView extends ItemView {
     if (this.scan === null) return [];
     const rule = this.host.settings.filters[field];
     const fromCards = this.scan.cards.map((card) => cardFieldValues(card, field)[0] ?? null);
-    const present = uniqueValues(field === 'workType' ? [...WORK_TYPES, ...fromCards] : fromCards);
+    const fixed: readonly string[] =
+      field === 'workType' ? WORK_TYPES : field === 'origin' ? ORIGIN_VALUES : [];
+    const present = uniqueValues([...fixed, ...fromCards]);
     const values = [...present, ...rule.values.filter((value) => !present.includes(value))];
-    return field === 'project' ? projectFilterOptions(values) : values.map((value) => ({ value, label: value }));
+    if (field === 'project') return projectFilterOptions(values);
+    if (field === 'origin') return values.map((value) => ({ value, label: originLabel(value) }));
+    return values.map((value) => ({ value, label: value }));
   }
 
   private applyRule(rule: FilterRule): void {
@@ -970,6 +975,7 @@ export class DashboardView extends ItemView {
       parent.createSpan({ cls: 'aob-badge', text: repoLeaf(card.repo) ?? card.repo, attr: { title: card.repo } });
     }
     this.renderWorkTypeBadge(parent, card);
+    this.renderOriginBadge(parent, card);
     if (card.feature !== null) parent.createSpan({ cls: 'aob-badge', text: card.feature });
     if (isDivergent(card.state, card.status)) {
       parent.createSpan({
@@ -1049,9 +1055,17 @@ export class DashboardView extends ItemView {
     parent.createSpan({ cls, text: card.workType, attr: { title: 'work_type' } });
   }
 
+  private renderOriginBadge(parent: HTMLElement, card: BoardCard): void {
+    if (!showsOriginBadge(card.origin, card.originInvalid)) return;
+    const cls = card.originInvalid ? 'aob-badge is-origin is-warning' : 'aob-badge is-origin is-origin-ai';
+    const title = card.originInvalid ? `origin inválido: ${card.origin}` : 'ideia da IA';
+    parent.createSpan({ cls, text: card.originInvalid ? `${card.origin}?` : 'IA', attr: { title } });
+  }
+
   private renderListBadges(parent: HTMLElement, card: BoardCard): void {
     const badges = parent.createDiv({ cls: 'aob-badges' });
     this.renderWorkTypeBadge(badges, card);
+    this.renderOriginBadge(badges, card);
     if (this.isActiveCard(card)) badges.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     const issues = validateCard(card);
     const severity = highestSeverity(issues);
@@ -1082,6 +1096,7 @@ export class DashboardView extends ItemView {
       titles.createSpan({ cls: 'aob-badge is-active', text: 'ativo', attr: { title: ACTIVE_BADGE_HINT } });
     }
     this.renderWorkTypeBadge(titles, card);
+    this.renderOriginBadge(titles, card);
     const close = head.createEl('button', { cls: 'aob-close', text: '×' });
     close.setAttribute('aria-label', 'Fechar detalhe do card');
     close.addEventListener('click', () => {
@@ -1112,6 +1127,7 @@ export class DashboardView extends ItemView {
     kv(data, 'feature', card.feature ?? '—');
     kv(data, 'tipo', card.workType);
     kv(data, 'owner', card.owner ?? '—');
+    kv(data, 'origem', card.originInvalid ? `${card.origin} (inválida)` : originLabel(card.origin));
     for (const field of DATE_FIELDS) kv(data, DATE_FIELD_LABELS[field], formatDateBr(card.dates[field]) || '—');
     kv(data, 'modificado', formatIsoAsBr(isoFromTime(card.mtime)));
     kv(data, 'tarefas', `${card.pendingTasks} pendentes de ${card.totalTasks}`);
@@ -1808,6 +1824,7 @@ export class DashboardView extends ItemView {
       feature: feature.trim(),
       created: todayIso(),
       owner: this.host.settings.defaultOwner,
+      origin: 'user',
     });
 
     const created = await this.app.vault.create(targetPath, content);

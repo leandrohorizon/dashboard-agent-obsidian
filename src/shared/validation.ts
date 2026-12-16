@@ -88,6 +88,14 @@ export function validateCard(card: BoardCard): Issue[] {
     });
   }
 
+  if (card.originInvalid) {
+    issues.push({
+      code: 'invalid-origin',
+      severity: 'error',
+      message: `\`origin: ${card.origin}\` não é um dos valores válidos (user, ai).`,
+    });
+  }
+
   if (card.status.kind === 'missing') {
     issues.push({
       code: 'missing-status',

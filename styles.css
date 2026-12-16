@@ -636,6 +636,12 @@
   color: var(--text-normal);
 }
 
+.aob-badge.is-origin-ai {
+  border: 1px dashed var(--text-muted);
+  background: transparent;
+  color: var(--text-muted);
+}
+
 .aob-badge.is-type-implementation {
   border-color: var(--color-purple);
   background: color-mix(in srgb, var(--color-purple) 22%, transparent);
