@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as nodePath from 'path';
 import {
   evaluateAgentState,
   guidelinesPath,
@@ -211,6 +212,50 @@ export function parseStateObject(text: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+export function relocateCurrentCard(
+  absolutePath: string,
+  previousCardPath: string,
+  newCardPath: string,
+): StateOutcome {
+  const read = readState(absolutePath);
+
+  if (read.error !== null) return { kind: 'blocked', message: read.error, changes: [] };
+  if (read.snapshot === null) {
+    return { kind: 'blocked', message: '`.agent_obsidian` não existe mais neste projeto', changes: [] };
+  }
+
+  const data = parseStateObject(read.snapshot.text);
+  if (data === null) {
+    return { kind: 'blocked', message: 'o conteúdo do state não é um objeto JSON', changes: [] };
+  }
+
+  const currentCard = data.current_card;
+  if (!isCardPointingTo(currentCard, previousCardPath)) {
+    return { kind: 'blocked', message: 'o card ativo do projeto mudou desde a leitura', changes: [] };
+  }
+
+  data.current_card = { ...currentCard, path: newCardPath };
+
+  const write = writeWithConcurrencyCheck(absolutePath, serializeAgentState(data), read.snapshot);
+  if (!write.ok) return { kind: 'blocked', message: write.message, changes: [] };
+
+  return { kind: 'ok', message: 'caminho do card ativo atualizado', changes: ['current_card'] };
+}
+
+function isCardPointingTo(currentCard: unknown, cardPath: string): currentCard is Record<string, unknown> {
+  if (typeof currentCard !== 'object' || currentCard === null || Array.isArray(currentCard)) return false;
+  const path = (currentCard as Record<string, unknown>).path;
+  return typeof path === 'string' && sameFilePath(path, cardPath);
+}
+
+function sameFilePath(left: string, right: string): boolean {
+  const normalize = (value: string): string => {
+    const resolved = nodePath.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
 }
 
 export function activateCurrentCard(
