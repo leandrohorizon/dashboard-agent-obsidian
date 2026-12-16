@@ -113,6 +113,29 @@ Placeholders disponíveis: `{{path}}`, `{{name}}`, `{{link}}`, `{{wikilink}}`,
 `{{pr}}`, `{{pr_url}}`, `{{project}}`, `{{feature}}` e `{{branch}}`.
 `{{project}}` é o `repo:` do card normalizado (`github.com/owner/repo`).
 
+## Abrir o card e ações
+
+Clicar num card (no Kanban ou na lista) abre a nota dele numa aba dividida à
+direita do dashboard. Os próximos cliques reaproveitam a mesma aba; se ela foi
+fechada, uma nova é criada. A nota abre do jeito padrão do Obsidian (o modo de
+leitura ou edição e o foco seguem a sua configuração). Com o dashboard numa barra
+lateral ou numa janela separada, o card abre numa aba nova da área principal.
+
+As ações do card ficam em dois lugares, com os mesmos itens:
+
+- **Menu do card:** o botão **⋯** no card, ou o botão direito sobre ele, abre o
+  menu com **Abrir ao lado**, **Mover para…** (os outros estados), as ações de
+  copiar do estado, **Ativar neste projeto** e **Abrir PR**. Os mesmos itens
+  aparecem no menu **⋯** da própria nota e no explorador de arquivos.
+- **Barra no topo da nota:** toda nota de card (arquivo em `board/`) ganha uma
+  faixa acima do conteúdo com o estado, as tarefas feitas, o aviso de validação
+  e os botões **Mover para…**, **Copiar comando**, **Ativar neste projeto** e
+  **Abrir PR**.
+
+O menu e a barra só aparecem com o dashboard aberto: é ele que lê o board e os
+projetos. Os demais dados do card (feature, tipo, datas, dependências) estão nas
+Propriedades da nota.
+
 ## Filtros
 
 Kanban e lista compartilham a mesma barra: projeto, feature, **tipo**, **owner**,
@@ -139,19 +162,19 @@ estados, texto (título e `Descrição`), data e ordenação.
 
 ## Ativar card
 
-No detalhe do card, **Ativar neste projeto** grava `current_card` no
+No menu do card ou na barra da nota, **Ativar neste projeto** grava `current_card` no
 `.agent_obsidian` do projeto dono. O projeto é resolvido pelo repositório: o
 `repo:` do card e o repo de cada projeto — o do índice ou, sem índice, o remote
 do `.git/config` — são normalizados como `host/owner/repo`, com a mesma regra do
 `normalize_repo_slug()` do vault, então URL SSH e HTTPS do mesmo repositório
 casam. Quando mais de um projeto aponta para o mesmo repositório, o nome da pasta
-decide entre eles. Nenhum projeto com o repositório do card deixa o botão
-desabilitado: o nome da pasta nunca resolve sozinho.
+decide entre eles. Nenhum projeto com o repositório do card deixa a opção
+desabilitada: o nome da pasta nunca resolve sozinho.
 
-O botão fica desabilitado, com o motivo visível, quando o card não tem `repo:`,
-nenhuma pasta com esse repositório é encontrada, o state é JSON inválido ou de
-versão futura, o card já é o ativo, ou o caminho do card cai fora do board do
-vault declarado no state.
+Card sem `repo:` não mostra a opção. Ela fica desabilitada — na barra, com o
+motivo ao passar o mouse — quando nenhuma pasta com esse repositório é
+encontrada, o state é JSON inválido ou de versão futura, o card já é o ativo, ou
+o caminho do card cai fora do board do vault declarado no state.
 
 Quando o projeto dono ainda não tem `.agent_obsidian` — uma pasta **sem state**
 do índice ou, sem índice, uma pasta sob as raízes cujo remote seja o do card —, o

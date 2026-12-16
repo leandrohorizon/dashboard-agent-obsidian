@@ -62,6 +62,7 @@ export interface SettingsHost extends Plugin {
   saveSettings(): Promise<void>;
   saveFilters(): Promise<void>;
   refreshViews(): void;
+  refreshNoteBars(): void;
 }
 
 export function parseLines(value: string): string[] {

@@ -7,17 +7,20 @@ import {
   type SettingsHost,
 } from './settings';
 import { parseFilterRules } from './shared/filters';
+import { CardNoteBars } from './views/cardNoteBar';
 import { DashboardView, VIEW_TYPE_DASHBOARD } from './views/dashboardView';
 
 export default class AgentDashboardPlugin extends Plugin implements SettingsHost {
   settings: DashboardSettings = { ...DEFAULT_SETTINGS, filters: parseFilterRules(null) };
 
   private refreshHandle: number | null = null;
+  private noteBars: CardNoteBars | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
 
     this.registerView(VIEW_TYPE_DASHBOARD, (leaf) => new DashboardView(leaf, this));
+    this.registerCardNoteActions();
 
     this.addRibbonIcon('layout-dashboard', 'Abrir dashboard do Agent Obsidian', () => {
       void this.activateView();
@@ -45,6 +48,33 @@ export default class AgentDashboardPlugin extends Plugin implements SettingsHost
 
   onunload(): void {
     if (this.refreshHandle !== null) window.clearTimeout(this.refreshHandle);
+    this.noteBars?.removeAll();
+  }
+
+  refreshNoteBars(): void {
+    this.noteBars?.refresh();
+  }
+
+  private registerCardNoteActions(): void {
+    const noteBars = new CardNoteBars(this.app, () => this.openDashboard());
+    this.noteBars = noteBars;
+    const refresh = (): void => noteBars.refresh();
+    const workspace = this.app.workspace;
+
+    this.registerEvent(workspace.on('file-open', refresh));
+    this.registerEvent(workspace.on('layout-change', refresh));
+    this.registerEvent(workspace.on('active-leaf-change', refresh));
+    this.registerEvent(
+      workspace.on('file-menu', (menu, file) => this.openDashboard()?.addCardMenuItems(menu, file.path)),
+    );
+    workspace.onLayoutReady(refresh);
+  }
+
+  private openDashboard(): DashboardView | null {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DASHBOARD)) {
+      if (leaf.view instanceof DashboardView && leaf.view.isServing()) return leaf.view;
+    }
+    return null;
   }
 
   async loadSettings(): Promise<void> {

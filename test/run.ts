@@ -65,6 +65,7 @@ import { WORK_TYPES } from '../src/shared/cardTemplate';
 import { WORK_TYPE_COLORS, isWorkType, parseWorkType, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
 import { parseCardRefs } from '../src/shared/cardRefs';
 import { applyMoveFrontmatter, flowCommand, isFlowState, moveTargetPath, planMove } from '../src/shared/cardMove';
+import { cardActions, isCardNotePath, taskProgressLabel, type CardActionsInput } from '../src/shared/cardActions';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
 import {
@@ -1188,7 +1189,8 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   check('botão de copiar mantém o nome da ação', copyButtonLabel('Trabalhar').endsWith('Trabalhar'));
   check('retorno ao copiar diz "Copiado"', COPIED_LABEL.startsWith('Copiado'));
   check('retorno ao copiar diz o próximo passo', COPIED_LABEL.includes('cole'));
-  check('retorno ao copiar tem estilo próprio', stylesheet.includes('.aob-copy.is-copied {'));
+  check('barra de ações da nota tem estilo próprio', stylesheet.includes('.aob-note-bar {'));
+  check('painel lateral não tem mais estilo', !stylesheet.includes('.aob-aside'));
   for (const dialog of dialogs) {
     check(`diálogo "${dialog.title}" sem jargão nem caminho`, !jargon.test(`${dialog.title} ${dialog.body}`), dialog.body);
   }
@@ -1356,6 +1358,46 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   nodeFs.rmSync(target);
   equal('state ausente avisa', relocateCurrentCard(target, newPath, oldPath).kind, 'blocked');
   nodeFs.rmSync(relocateDir, { recursive: true, force: true });
+}
+
+{
+  const base: CardActionsInput = {
+    state: '2.in_progress',
+    hasRepo: true,
+    activationBlocker: null,
+    prUrl: null,
+    copies: [{ label: 'Trabalhar no card', text: '/work-on-card "x"' }],
+  };
+
+  equal(
+    'mover oferece os outros estados, sem o atual',
+    cardActions(base).moveTargets,
+    ['0.backlog', '1.not_started', '3.in_review', '4.done', '5.archived'],
+  );
+  equal('copiar repassa as ações do estado', cardActions(base).copies, base.copies);
+  equal('sem PR não oferece abrir PR', cardActions(base).prUrl, null);
+  equal(
+    'com PR oferece abrir o PR do card',
+    cardActions({ ...base, prUrl: 'https://github.com/org/repo/pull/7' }).prUrl,
+    'https://github.com/org/repo/pull/7',
+  );
+  equal('card com repo e sem bloqueio pode ativar', cardActions(base).activation, { enabled: true, blocker: null });
+  equal(
+    'card com bloqueio mostra ativar desabilitado com o motivo',
+    cardActions({ ...base, activationBlocker: 'este card já é o ativo do projeto' }).activation,
+    { enabled: false, blocker: 'este card já é o ativo do projeto' },
+  );
+  equal('card sem repo não oferece ativar', cardActions({ ...base, hasRepo: false }).activation, null);
+
+  check('nota direto na pasta de estado é card', isCardNotePath('board/2.in_progress/Card.md'));
+  check('nota na subpasta de projeto é card', isCardNotePath('board/1.not_started/proj/Card.md'));
+  check('nota fora do board não é card', !isCardNotePath('condensed memory/features/x.md'));
+  check('pasta que não é estado não é card', !isCardNotePath('board/rascunhos/Card.md'));
+  check('nota funda demais não é card', !isCardNotePath('board/2.in_progress/a/b/Card.md'));
+  check('arquivo que não é markdown não é card', !isCardNotePath('board/2.in_progress/imagem.png'));
+
+  equal('progresso conta as tarefas feitas', taskProgressLabel(2, 5), '3 de 5 tarefas feitas');
+  equal('card sem tarefas não mostra progresso', taskProgressLabel(0, 0), null);
 }
 
 const total = passed + failures.length;
