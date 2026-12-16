@@ -651,3 +651,7 @@
   border-color: var(--color-blue);
   background: color-mix(in srgb, var(--color-blue) 22%, transparent);
 }
+
+.aob-section-title {
+  margin: 0 0 2px;
+}

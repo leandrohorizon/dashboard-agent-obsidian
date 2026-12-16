@@ -32,7 +32,8 @@ import {
   normalizeProjectName,
   resolveProjectKey,
 } from '../src/shared/paths';
-import { discoverProjects, type FsProbe } from '../src/projects/registry';
+import { discoverProjects, memoryProjectName, type FsProbe } from '../src/projects/registry';
+import * as projectTexts from '../src/shared/projectTexts';
 import { readRepoSlug } from '../src/projects/remotes';
 import {
   projectIndexPath,
@@ -1137,6 +1138,67 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   equal('botão destrutivo em linguagem comum', CLEAR_ACTIVE_CARD_BUTTON, 'Tirar card ativo');
   check('ação destrutiva fica em área separada', stylesheet.includes('.aob-danger-zone {'));
   check('botão destrutivo tem estilo de perigo', stylesheet.includes('.aob-button.is-danger {'));
+}
+
+{
+  const T = projectTexts;
+  const technical = /\.agent_obsidian|current_card|\bstate\b|\bpath\b|v\d+\.\d|[A-Za-z]:[\\/]|\/home\//i;
+  const verdicts: projectTexts.ConfigVerdict[] = ['ok', 'repair', 'blocked', 'missing'];
+
+  equal('selo OK', T.configLabel('ok'), 'OK');
+  equal('selo de reparo', T.configLabel('repair'), 'Precisa corrigir');
+  equal('selo de bloqueio', T.configLabel('blocked'), 'Precisa corrigir');
+  equal('selo sem configuração', T.configLabel('missing'), 'Sem configuração');
+  check('coluna chama-se Configuração', T.PROJECT_COLUMNS.includes('Configuração'));
+  check('colunas sem jargão', !technical.test(T.PROJECT_COLUMNS.join(' ')));
+  check('título e abertura sem jargão', !technical.test(`${T.PROJECTS_TITLE} ${T.PROJECTS_INTRO}`));
+  for (const verdict of verdicts) {
+    const text = `${T.configLabel(verdict)} ${T.configMessage(verdict, ['condensed_memory_path', 'version', 'remove x'])}`;
+    check(`selo e mensagem de ${verdict} sem jargão`, !technical.test(text), text);
+  }
+  check(
+    'mensagem de reparo lista o que corrigir em palavras comuns',
+    T.configMessage('repair', ['guidelines_path', 'version']).includes('o caminho das diretrizes'),
+  );
+  check('nomes técnicos só na dica', T.configTooltip('2.0', 'x').includes('.agent_obsidian') && T.configTooltip('2.0', 'x').includes('2.0'));
+  for (const code of ['not_found', 'not_markdown', 'outside_board', 'outside_state_folder', 'unknown_state:x']) {
+    check(`problema do card ${code} sem jargão`, !technical.test(T.cardProblemText(code)), T.cardProblemText(code));
+  }
+  check('avisos do índice sem jargão', !/index_projects|índice/.test(T.indexDiscardedText(3)));
+  check('erro de descoberta sem caminho cru', !technical.test(T.discoveryErrorText('root', 'não existe')));
+  check('ajuda de cada ação é uma frase curta', [T.OPEN_CARD_HELP, T.OPEN_FOLDER_HELP, T.FIX_CONFIG_HELP, T.CLEAR_CARD_HELP].every((help) => help.length < 110 && !technical.test(help)));
+  const fix = T.fixConfigDialog('meu-app', ['condensed_memory_path']);
+  check('confirmação diz o que muda', fix.body.includes('o caminho da memória do projeto'));
+  check('confirmação diz que os cards não mudam', fix.body.includes('não mudam'));
+  check('confirmação sem jargão', !technical.test(`${fix.title} ${fix.body}`));
+  equal('botão de correção', T.FIX_CONFIG_BUTTON, 'Corrigir configuração');
+  check('retorno de correção sem jargão', verdicts.every(() => !technical.test(T.fixConfigOutcomeText('repaired', ''))));
+
+  const statuses = [{ verdict: 'ok' }, { verdict: 'missing' }, { verdict: 'repair' }, { verdict: 'missing' }] as Array<{ verdict: projectTexts.ConfigVerdict }>;
+  equal('projetos sem configuração escondidos por padrão', T.visibleProjects(statuses, false).length, 2);
+  equal('mostrar todos devolve todos', T.visibleProjects(statuses, true).length, 4);
+  equal('resumo conta só os visíveis', T.projectsSummary(4, 2, false, true, 0), '2 projeto(s)');
+  equal('resumo com tudo visível', T.projectsSummary(4, 2, true, true, 0), '4 projeto(s)');
+  equal('botão mostra a contagem escondida', T.toggleUnconfiguredLabel(2, false), 'Mostrar projetos sem configuração (2)');
+  equal('botão para esconder de volta', T.toggleUnconfiguredLabel(2, true), 'Esconder projetos sem configuração');
+
+  const memoryDir = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'aob-repair-'));
+  const projectDir = nodePath.join(memoryDir, 'NotificationListener');
+  nodeFs.mkdirSync(projectDir);
+  const entry = { key: 'k', path: projectDir, name: 'notification_listener', source: 'index' as const };
+  equal('projeto do índice usa o nome do índice', memoryProjectName(entry), 'notification_listener');
+  equal('projeto manual usa o nome da pasta', memoryProjectName({ ...entry, source: 'manual' as const }), 'notificationlistener');
+  const target = nodePath.join(projectDir, '.agent_obsidian');
+  nodeFs.writeFileSync(target, JSON.stringify({ version: '1.0', vault_path: VAULT }));
+  const outcome = repairStateFile(target, { vaultPath: VAULT, projectName: memoryProjectName(entry) });
+  equal('reparo conclui', outcome.kind, 'repaired');
+  const fixed = JSON.parse(nodeFs.readFileSync(target, 'utf-8')) as { condensed_memory_path: string };
+  equal(
+    'reparo aponta a memória pelo nome do índice',
+    fixed.condensed_memory_path,
+    nodePath.join(VAULT, 'condensed memory', 'projects', 'notification_listener.md'),
+  );
+  nodeFs.rmSync(memoryDir, { recursive: true, force: true });
 }
 
 const total = passed + failures.length;

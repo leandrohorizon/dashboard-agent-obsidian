@@ -35,6 +35,10 @@ export interface RegistryInput {
   excludedPaths: string[];
 }
 
+export function memoryProjectName(entry: Pick<ProjectEntry, 'path' | 'name' | 'source'>): string {
+  return entry.source === 'index' ? entry.name : normalizeProjectName(entry.path);
+}
+
 const SKIPPED_DIRECTORIES = new Set(['node_modules']);
 
 export function discoverProjects(input: RegistryInput, deps: RegistryDeps): RegistryResult {

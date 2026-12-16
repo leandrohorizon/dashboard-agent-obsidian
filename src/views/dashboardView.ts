@@ -75,9 +75,37 @@ import {
   scanBoard,
   type BoardScan,
 } from '../board/index';
-import { discoverProjects, type FsProbe, type ProjectEntry, type RegistryResult } from '../projects/registry';
+import { discoverProjects, memoryProjectName, type FsProbe, type ProjectEntry, type RegistryResult } from '../projects/registry';
 import { projectIndexPath, readProjectIndex, registryFromIndex, type ProjectIndex } from '../projects/projectIndex';
 import { readRepoSlug } from '../projects/remotes';
+import {
+  CLEAR_CARD_HELP,
+  DISCOVERY_ERRORS_TITLE,
+  FIX_CONFIG_BUTTON,
+  FIX_CONFIG_HELP,
+  NO_ACTIVE_CARD,
+  NO_PROJECTS_TEXT,
+  OPEN_CARD_BUTTON,
+  OPEN_CARD_HELP,
+  OPEN_FOLDER_BUTTON,
+  OPEN_FOLDER_HELP,
+  PROJECTS_INTRO,
+  PROJECTS_TITLE,
+  PROJECT_COLUMNS,
+  cardProblemText,
+  clearOutcomeText,
+  configLabel,
+  configMessage,
+  configTooltip,
+  discoveryErrorText,
+  duplicatesText,
+  fixConfigDialog,
+  fixConfigOutcomeText,
+  indexDiscardedText,
+  projectsSummary,
+  toggleUnconfiguredLabel,
+  visibleProjects,
+} from '../shared/projectTexts';
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
 import { pickByRepo, pullRequestLabel, repoLeaf } from '../shared/repo';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
@@ -124,6 +152,7 @@ interface ProjectStatus {
   targetProblem: string | null;
   declaredVault: string | null;
   snapshot: StateSnapshot | null;
+  changes: string[];
 }
 
 interface ProjectCandidate {
@@ -165,6 +194,7 @@ export class DashboardView extends ItemView {
   private projectRemotes = new Map<string, string | null>();
   private projectCandidates: ProjectCandidate[] = [];
   private mode: ViewMode = 'board';
+  private showUnconfigured = false;
   private loading = false;
   private fatalError: string | null = null;
   private lastScanAt: Date | null = null;
@@ -309,13 +339,14 @@ export class DashboardView extends ItemView {
         targetProblem: null,
         declaredVault: null,
         snapshot: null,
+        changes: [],
       };
     }
 
     const vaultPath = this.vaultBasePath;
     const verdict = evaluateAgentState(read.snapshot.text, {
       vaultPath,
-      projectName: normalizeProjectName(entry.path),
+      projectName: memoryProjectName(entry),
     });
 
     if (verdict.kind === 'blocked') {
@@ -344,6 +375,7 @@ export class DashboardView extends ItemView {
       targetProblem: target,
       declaredVault,
       snapshot: read.snapshot,
+      changes: verdict.kind === 'repair' ? verdict.changes : [],
     };
   }
 
@@ -1298,7 +1330,7 @@ export class DashboardView extends ItemView {
     const outcome = activateCurrentCard(
       status.statePath,
       fresh.snapshot,
-      { vaultPath: this.vaultBasePath, projectName: normalizeProjectName(status.entry.path) },
+      { vaultPath: this.vaultBasePath, projectName: memoryProjectName(status.entry) },
       { name: card.basename, path: nodePath.resolve(this.absoluteVaultPath(card.path)) },
     );
     new Notice(`${status.entry.name}: ${outcome.message}`, outcome.kind === 'blocked' ? 8000 : 4000);
@@ -1362,80 +1394,98 @@ export class DashboardView extends ItemView {
   private renderProjects(parent: HTMLElement): void {
     if (this.registry === null) return;
 
+    parent.createEl('h3', { cls: 'aob-section-title', text: PROJECTS_TITLE });
+    parent.createDiv({ cls: 'aob-hint', text: PROJECTS_INTRO });
+
+    const unconfigured = this.projectStatuses.filter((status) => status.verdict === 'missing').length;
     const toolbar = parent.createDiv({ cls: 'aob-filters' });
-    toolbar.createSpan({ cls: 'aob-field-label', text: this.projectsSummary() });
+    toolbar.createSpan({
+      cls: 'aob-field-label',
+      text: projectsSummary(
+        this.projectStatuses.length,
+        unconfigured,
+        this.showUnconfigured,
+        this.projectIndex !== null,
+        this.host.settings.roots.length,
+      ),
+    });
+    if (unconfigured > 0) {
+      const toggle = toolbar.createEl('button', {
+        cls: 'aob-button',
+        text: toggleUnconfiguredLabel(unconfigured, this.showUnconfigured),
+      });
+      toggle.addEventListener('click', () => {
+        this.showUnconfigured = !this.showUnconfigured;
+        this.render();
+      });
+    }
 
     if (this.projectIndex !== null && this.projectIndex.discarded > 0) {
-      parent.createDiv({
-        cls: 'aob-hint',
-        text: `${this.projectIndex.discarded} entrada(s) do índice descartada(s): forma inválida ou pasta que não existe mais. Reindexe com \`index_projects.py\`.`,
-      });
+      parent.createDiv({ cls: 'aob-hint', text: indexDiscardedText(this.projectIndex.discarded) });
     }
 
     if (this.registry.errors.length > 0) {
       const errors = parent.createDiv({ cls: 'aob-error-block' });
-      errors.createEl('strong', { text: 'Erros de descoberta' });
+      errors.createEl('strong', { text: DISCOVERY_ERRORS_TITLE });
       const list = errors.createEl('ul');
       for (const error of this.registry.errors) {
-        list.createEl('li', { text: `${error.scope} ${error.path}: ${error.message}` });
+        list.createEl('li', {
+          text: discoveryErrorText(error.scope, error.message),
+          attr: { title: error.path },
+        });
       }
     }
 
     if (this.registry.duplicates.length > 0) {
       parent.createDiv({
         cls: 'aob-hint',
-        text: `Caminhos duplicados (uma entrada venceu): ${this.registry.duplicates.join(', ')}`,
+        text: duplicatesText(this.registry.duplicates.length),
+        attr: { title: this.registry.duplicates.join('\n') },
       });
     }
 
     if (this.projectStatuses.length === 0) {
-      parent.createDiv({
-        cls: 'aob-empty',
-        text: 'Nenhum projeto registrado. Configure as raízes nas settings do plugin.',
-      });
+      parent.createDiv({ cls: 'aob-empty', text: NO_PROJECTS_TEXT });
       return;
     }
 
+    const visible = visibleProjects(this.projectStatuses, this.showUnconfigured);
     const table = parent.createEl('table', { cls: 'aob-table' });
     const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Projeto', 'State', 'Card ativo', 'Ações']) head.createEl('th', { text: label });
+    for (const label of PROJECT_COLUMNS) head.createEl('th', { text: label });
 
     const body = table.createEl('tbody');
-    for (const status of this.projectStatuses) this.renderProjectRow(body, status);
-  }
-
-  private projectsSummary(): string {
-    const withoutState = this.projectStatuses.filter((status) => status.verdict === 'missing').length;
-    const source =
-      this.projectIndex === null
-        ? `raízes: ${this.host.settings.roots.length}`
-        : `fonte: índice de projetos · sem state: ${withoutState}`;
-    return `${this.projectStatuses.length} projeto(s) · ${source}`;
+    for (const status of visible) this.renderProjectRow(body, status);
   }
 
   private renderProjectRow(body: HTMLElement, status: ProjectStatus): void {
     const row = body.createEl('tr');
 
     const nameCell = row.createEl('td');
-    nameCell.createDiv({ cls: 'aob-card-title', text: status.entry.name });
-    nameCell.createDiv({ cls: 'aob-aside-path', text: status.entry.path });
+    nameCell.createDiv({ cls: 'aob-card-title', text: status.entry.name, attr: { title: status.entry.path } });
 
     const stateCell = row.createEl('td');
     stateCell.createSpan({
       cls: `aob-badge is-${status.verdict === 'ok' ? 'done' : 'warning'}`,
-      text: stateBadgeText(status),
+      text: configLabel(status.verdict),
+      attr: { title: configTooltip(status.version, status.message) },
     });
-    stateCell.createDiv({ cls: 'aob-hint', text: status.message });
+    if (status.verdict !== 'ok' && status.verdict !== 'missing') {
+      stateCell.createDiv({ cls: 'aob-hint', text: configMessage(status.verdict, status.changes) });
+    }
 
     const cardCell = row.createEl('td');
     if (status.currentCardName === null) {
-      cardCell.setText('nenhum');
+      cardCell.setText(NO_ACTIVE_CARD);
     } else {
-      cardCell.createDiv({ cls: 'aob-card-title', text: status.currentCardName });
+      cardCell.createDiv({
+        cls: 'aob-card-title',
+        text: status.currentCardName,
+        attr: { title: status.currentCardPath ?? '' },
+      });
       if (status.targetProblem !== null) {
-        cardCell.createDiv({ cls: 'aob-badge is-error', text: status.targetProblem });
+        cardCell.createDiv({ cls: 'aob-badge is-error', text: cardProblemText(status.targetProblem) });
       }
-      cardCell.createDiv({ cls: 'aob-aside-path', text: status.currentCardPath ?? '' });
     }
 
     const actions = row.createEl('td', { cls: 'aob-actions' });
@@ -1444,29 +1494,53 @@ export class DashboardView extends ItemView {
 
   private renderProjectActions(parent: HTMLElement, status: ProjectStatus): void {
     if (status.currentCardPath !== null && status.targetProblem === null) {
-      const open = parent.createEl('button', { cls: 'aob-button', text: 'Abrir card' });
+      const open = parent.createEl('button', {
+        cls: 'aob-button',
+        text: OPEN_CARD_BUTTON,
+        attr: { title: OPEN_CARD_HELP },
+      });
       open.addEventListener('click', () => void this.openAbsoluteCard(status));
     }
 
-    const openFolder = parent.createEl('button', { cls: 'aob-button', text: 'Abrir pasta' });
+    const openFolder = parent.createEl('button', {
+      cls: 'aob-button',
+      text: OPEN_FOLDER_BUTTON,
+      attr: { title: OPEN_FOLDER_HELP },
+    });
     openFolder.addEventListener('click', () => void openInSystem(status.entry.path));
 
-    const repair = parent.createEl('button', { cls: 'aob-button', text: 'Reparar state' });
-    repair.disabled = status.exists === false || status.verdict === 'blocked';
-    repair.addEventListener('click', () => void this.repairProject(status));
+    if (status.verdict === 'repair') {
+      const repair = parent.createEl('button', {
+        cls: 'aob-button',
+        text: FIX_CONFIG_BUTTON,
+        attr: { title: FIX_CONFIG_HELP },
+      });
+      repair.addEventListener('click', () => void this.repairProject(status));
+    }
 
-    const dangerZone = parent.createDiv({ cls: 'aob-danger-zone' });
-    const clear = dangerZone.createEl('button', { cls: 'aob-button is-danger', text: CLEAR_ACTIVE_CARD_BUTTON });
-    clear.disabled = status.currentCardName === null || status.verdict === 'blocked';
-    clear.addEventListener('click', () => void this.confirmClear(status));
+    if (status.currentCardName !== null && status.verdict !== 'blocked') {
+      const dangerZone = parent.createDiv({ cls: 'aob-danger-zone' });
+      const clear = dangerZone.createEl('button', {
+        cls: 'aob-button is-danger',
+        text: CLEAR_ACTIVE_CARD_BUTTON,
+        attr: { title: CLEAR_CARD_HELP },
+      });
+      clear.addEventListener('click', () => void this.confirmClear(status));
+    }
   }
 
   private async repairProject(status: ProjectStatus): Promise<void> {
+    const confirmed = await confirmDestructive(this.app, fixConfigDialog(status.entry.name, status.changes));
+    if (!confirmed) return;
+
     const outcome = repairStateFile(status.statePath, {
       vaultPath: this.vaultBasePath,
-      projectName: normalizeProjectName(status.entry.path),
+      projectName: memoryProjectName(status.entry),
     });
-    new Notice(`${status.entry.name}: ${outcome.message}`, outcome.kind === 'blocked' ? 8000 : 4000);
+    new Notice(
+      `${status.entry.name}: ${fixConfigOutcomeText(outcome.kind, outcome.message)}`,
+      outcome.kind === 'blocked' ? 8000 : 4000,
+    );
     await this.refresh();
   }
 
@@ -1482,9 +1556,12 @@ export class DashboardView extends ItemView {
 
     const outcome = clearCurrentCard(status.statePath, snapshot, {
       vaultPath: this.vaultBasePath,
-      projectName: normalizeProjectName(status.entry.path),
+      projectName: memoryProjectName(status.entry),
     });
-    new Notice(`${status.entry.name}: ${outcome.message}`, outcome.kind === 'blocked' ? 8000 : 4000);
+    new Notice(
+      `${status.entry.name}: ${clearOutcomeText(outcome.kind, outcome.message)}`,
+      outcome.kind === 'blocked' ? 8000 : 4000,
+    );
     await this.refresh();
   }
 
@@ -1649,11 +1726,6 @@ function projectFilterOptions(repos: string[]): Array<{ value: string; label: st
   });
 }
 
-function stateBadgeText(status: ProjectStatus): string {
-  if (status.verdict === 'missing') return 'sem state';
-  return status.version === null ? status.verdict : `v${status.version}`;
-}
-
 function withStateFirst(statuses: ProjectStatus[]): ProjectStatus[] {
   const withState = statuses.filter((status) => status.verdict !== 'missing');
   const withoutState = statuses.filter((status) => status.verdict === 'missing');
@@ -1678,6 +1750,7 @@ function blockedStatus(
     targetProblem: null,
     declaredVault: null,
     snapshot,
+    changes: [],
   };
 }
 
@@ -1688,20 +1761,20 @@ function checkCardTarget(cardPath: string, declaredVault: string): string | null
   try {
     real = fs.realpathSync(expanded);
   } catch {
-    return 'path do card não existe';
+    return 'not_found';
   }
 
-  if (!real.toLowerCase().endsWith('.md')) return 'path do card não é .md';
+  if (!real.toLowerCase().endsWith('.md')) return 'not_markdown';
 
   const boardRoot = nodePath.join(declaredVault, 'board');
-  if (!isPathInside(real, boardRoot)) return 'path do card fora do board do vault do projeto';
+  if (!isPathInside(real, boardRoot)) return 'outside_board';
 
   const relative = nodePath.relative(boardRoot, real).split(nodePath.sep);
-  if (relative.length < 2 || relative.length > 3) return 'path do card fora das pastas de estado';
+  if (relative.length < 2 || relative.length > 3) return 'outside_state_folder';
 
   const state = relative[0];
   if (!(CARD_STATES as readonly string[]).includes(state)) {
-    return `pasta de estado desconhecida (${state})`;
+    return `unknown_state:${state}`;
   }
 
   return null;
