@@ -40,21 +40,13 @@ fora do vault) e Node.js 20+ para build.
 ```bash
 npm run watch     # rebuild contínuo
 npm run verify    # typecheck + testes unitários + build + teste de integração
-npm test          # 194 verificações das funções puras
-npm run smoke     # verificações de integração contra um vault real, sem depender de card específico
+npm test          # verificações das funções puras
+npm run smoke     # verificações de integração contra um vault de exemplo
 ```
 
-O teste de integração carrega o `main.js` gerado com um `obsidian` stub e um
-vault montado do disco, então bundle desatualizado quebra a verificação. Ele
-precisa de um vault do Agent Obsidian:
-
-```bash
-AOB_VAULT=/caminho/do/vault npm run verify     # bash/zsh
-$env:AOB_VAULT = "C:\caminho\do\vault"; npm run verify   # PowerShell
-```
-
-Sem `AOB_VAULT`, o teste de integração é ignorado com aviso e o `verify`
-continua verde.
+O teste de integração carrega o `main.js` gerado com um `obsidian` stub, então
+bundle desatualizado quebra a verificação. O vault de exemplo é criado numa pasta
+temporária por `test/fixtureVault.cjs` e apagado no fim: nenhum vault real é lido.
 
 ## Configuração
 
