@@ -1443,6 +1443,111 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   equal('card sem tarefas não mostra progresso', taskProgressLabel(0, 0), null);
 }
 
+{
+  const WRITE_OPERATIONS = ['openSync', 'writeFileSync', 'fsyncSync', 'closeSync', 'renameSync', 'unlinkSync'] as const;
+  type FaultMode = 'erro' | 'morte';
+  type FileOperation = (...args: unknown[]) => unknown;
+  const liveFs = require('fs') as Record<string, FileOperation>;
+
+  const runWithFault = (faultAt: number, mode: FaultMode, action: () => string): { result: string; reached: boolean } => {
+    const originals = WRITE_OPERATIONS.map((name) => [name, liveFs[name]] as const);
+    const openHandles = new Set<number>();
+    let calls = 0;
+    let dead = false;
+    for (const [name, original] of originals) {
+      liveFs[name] = (...args) => {
+        if (dead) throw new Error('processo morto');
+        calls += 1;
+        if (calls !== faultAt) {
+          const outcome = original(...args);
+          if (name === 'openSync') openHandles.add(outcome as number);
+          if (name === 'closeSync') openHandles.delete(args[0] as number);
+          return outcome;
+        }
+        if (name === 'writeFileSync') original(args[0], String(args[1]).slice(0, 20), args[2]);
+        dead = mode === 'morte';
+        throw Object.assign(new Error('disco cheio'), { code: 'ENOSPC' });
+      };
+    }
+    try {
+      return { result: action(), reached: calls >= faultAt };
+    } catch {
+      return { result: 'exceção', reached: calls >= faultAt };
+    } finally {
+      for (const [name, original] of originals) liveFs[name] = original;
+      for (const handle of openHandles) nodeFs.closeSync(handle);
+    }
+  };
+
+  const context = { vaultPath: VAULT, projectName: 'proj' };
+  const activeCard = { name: 'atual', path: nodePath.join(VAULT, 'atual.md') };
+  const nextCard = { name: 'novo', path: nodePath.join(VAULT, 'novo.md') };
+  const healthy = { ...JSON.parse(STATE_OK), current_card: activeCard, chave_extra: 'preservar' };
+  const outdated = { version: '1.0', current_card: activeCard, chave_extra: 'preservar' };
+  const withSnapshot = (file: string, action: (snapshot: NonNullable<ReturnType<typeof readState>['snapshot']>) => string): string => {
+    const { snapshot } = readState(file);
+    return snapshot === null ? 'sem snapshot' : action(snapshot);
+  };
+  const flows: Array<{ name: string; initial: object | null; run: (file: string) => string }> = [
+    { name: 'criar', initial: null, run: (file) => initializeStateFile(file, context, nextCard).kind },
+    { name: 'reparar', initial: outdated, run: (file) => repairStateFile(file, context).kind },
+    { name: 'limpar', initial: healthy, run: (file) => withSnapshot(file, (snapshot) => clearCurrentCard(file, snapshot, context).kind) },
+    { name: 'ativar', initial: healthy, run: (file) => withSnapshot(file, (snapshot) => activateCurrentCard(file, snapshot, context, nextCard).kind) },
+    { name: 'mover', initial: healthy, run: (file) => relocateCurrentCard(file, activeCard.path, nextCard.path).kind },
+  ];
+
+  const problemsAfterFault = (flow: (typeof flows)[number], mode: FaultMode, faultAt: number, leftover: boolean): string[] | null => {
+    const directory = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'aob-fault-'));
+    const file = nodePath.join(directory, '.agent_obsidian');
+    try {
+      if (flow.initial !== null) nodeFs.writeFileSync(file, JSON.stringify(flow.initial));
+      if (leftover) nodeFs.writeFileSync(`${file}.tmp`, '{ lixo');
+
+      const { result, reached } = runWithFault(faultAt, mode, () => flow.run(file));
+      if (!reached) return null;
+
+      const problems: string[] = [];
+      const intact = !nodeFs.existsSync(file) ? flow.initial === null : parsesAsObject(file);
+      if (!intact) problems.push('state cortado ou perdido');
+      if (mode === 'erro' && result !== 'blocked') problems.push(`falha apareceu como "${result}"`);
+      const retry = flow.run(file);
+      if (retry !== 'ok' && retry !== 'repaired') problems.push(`nova tentativa ficou "${retry}"`);
+      if (!parsesAsObject(file)) problems.push('state inválido depois da nova tentativa');
+      else if (flow.initial !== null && JSON.parse(nodeFs.readFileSync(file, 'utf8')).chave_extra !== 'preservar') {
+        problems.push('campo do usuário perdido');
+      }
+      return problems.map((problem) => `operação ${faultAt}: ${problem}`);
+    } finally {
+      nodeFs.rmSync(directory, { recursive: true, force: true });
+    }
+  };
+  const parsesAsObject = (file: string): boolean => {
+    try {
+      return typeof JSON.parse(nodeFs.readFileSync(file, 'utf8')) === 'object';
+    } catch {
+      return false;
+    }
+  };
+
+  const OPERATIONS_PER_WRITE = 5;
+  for (const flow of flows) {
+    for (const mode of ['erro', 'morte'] as const) {
+      for (const leftover of [false, true]) {
+        const problems: string[] = [];
+        let reachedOperations = 0;
+        for (let faultAt = 1; ; faultAt += 1) {
+          const found = problemsAfterFault(flow, mode, faultAt, leftover);
+          if (found === null) break;
+          reachedOperations += 1;
+          problems.push(...found);
+        }
+        const scenario = `${flow.name}: ${mode} em cada operação${leftover ? ', com resto de execução anterior' : ''}`;
+        check(scenario, problems.length === 0 && reachedOperations === OPERATIONS_PER_WRITE, `${reachedOperations} operações; ${problems.join('; ')}`);
+      }
+    }
+  }
+}
+
 const total = passed + failures.length;
 if (failures.length > 0) {
   console.error(`\n${failures.length} de ${total} verificações falharam:\n`);
