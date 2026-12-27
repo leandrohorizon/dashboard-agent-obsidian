@@ -17,6 +17,11 @@ if (VAULT === '' || !fs.existsSync(path.join(VAULT, 'board'))) {
 
 let passed = 0;
 const failures = [];
+const skipped = [];
+
+function skip(name, reason) {
+  skipped.push(`${name} — ${reason}`);
+}
 
 function check(name, condition, detail) {
   if (condition) {
@@ -317,6 +322,7 @@ const fakeObsidian = {
 
 function buildVault() {
   const byPath = new Map();
+  const directories = [];
 
   const register = (relativePath, stat) => {
     const file = new TFile(relativePath, stat);
@@ -330,6 +336,7 @@ function buildVault() {
       const absolute = path.join(absoluteDir, entry.name);
       const relative = relativeDir === '' ? entry.name : `${relativeDir}/${entry.name}`;
       if (entry.isDirectory()) {
+        directories.push(relative);
         walk(absolute, relative);
         continue;
       }
@@ -351,9 +358,7 @@ function buildVault() {
     return folder;
   };
 
-  for (const [relativePath, file] of byPath) {
-    const segments = relativePath.split('/');
-    segments.pop();
+  const linkFolders = (segments) => {
     let parentPath = '';
     for (const segment of segments) {
       const childPath = parentPath === '' ? segment : `${parentPath}/${segment}`;
@@ -361,10 +366,14 @@ function buildVault() {
       const child = folderFor(childPath);
       if (!parent.children.includes(child)) parent.children.push(child);
       parentPath = childPath;
-      if (parentPath === '') break;
     }
-    const parent = folderFor(segments.join('/'));
-    parent.children.push(file);
+  };
+
+  for (const directory of directories) linkFolders(directory.split('/'));
+  for (const [relativePath, file] of byPath) {
+    const segments = relativePath.split('/').slice(0, -1);
+    linkFolders(segments);
+    folderFor(segments.join('/')).children.push(file);
   }
 
   const rootEntry = { children: [...folders.values()].filter((folder) => !folder.path.includes('/')) };
@@ -444,6 +453,68 @@ function parseFrontmatter(relativePath) {
   }
 }
 
+const COMMAND_BY_STATE = {
+  '2.in_progress': 'work-on-card',
+  '1.not_started': 'start-card',
+  '3.in_review': 'complete-card',
+};
+const STATE_PREFERENCE = [...Object.keys(COMMAND_BY_STATE), '0.backlog', '4.done', '5.archived'];
+const VALID_PR_URL = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+$/;
+
+function boardCards() {
+  const cards = [...vaultData.byPath.values()]
+    .filter((file) => file.path.startsWith('board/') && file.extension === 'md')
+    .map((file) => {
+      const frontmatter = parseFrontmatter(file.path) ?? {};
+      return {
+        path: file.path,
+        title: file.basename,
+        state: file.path.split('/')[1],
+        repo: normalizeRepo(frontmatter.repo),
+        hasPr: VALID_PR_URL.test(String(frontmatter.pr_url ?? '').trim()),
+      };
+    });
+  return cards.filter((card) => cards.filter((other) => other.title === card.title).length === 1);
+}
+
+function normalizeRepo(raw) {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^git@([^:]+):/, '$1/')
+    .replace(/^https?:\/\//, '')
+    .replace(/\.git$/, '');
+}
+
+function readJson(absolutePath) {
+  try {
+    return JSON.parse(fs.readFileSync(absolutePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+function cardsWithIndexedProject() {
+  const index = readJson(path.join(VAULT, 'condensed memory', 'projects', 'index.json')) ?? [];
+  return boardCards().flatMap((card) => {
+    const projects = index.filter((project) => card.repo !== '' && normalizeRepo(project.repo) === card.repo);
+    if (projects.length !== 1 || !fs.existsSync(projects[0].path)) return [];
+    const statePath = path.join(projects[0].path, '.agent_obsidian');
+    const state = readJson(statePath);
+    return [
+      {
+        ...card,
+        folderMatchesRepo: path.basename(projects[0].path).toLowerCase() === card.repo.split('/').pop(),
+        hasStateFile: fs.existsSync(statePath),
+        acceptsActivation:
+          state !== null &&
+          path.resolve(String(state.vault_path)) === VAULT &&
+          state.current_card?.name !== card.title,
+      },
+    ];
+  });
+}
+
 const app = {
   vault,
   metadataCache: { getFileCache: (file) => ({ frontmatter: parseFrontmatter(file.path) }) },
@@ -500,7 +571,7 @@ async function main() {
 
   check('view registrada', typeof registered['aob-dashboard'] === 'function');
 
-  plugin.settings.roots = ['C:\\Users\\leck_\\workspace'];
+  plugin.settings.roots = [path.dirname(VAULT)];
   plugin.settings.extraProjects = [];
   plugin.settings.excludedPaths = [];
 
@@ -529,6 +600,12 @@ async function main() {
     return count;
   })();
 
+  const homeState = STATE_PREFERENCE.find((state) => boardCards().some((card) => card.state === state));
+  if (homeState === undefined || boardCards().length < 2) {
+    throw new Error('o smoke precisa de um board com pelo menos dois cards de títulos diferentes');
+  }
+  const homeCard = boardCards().find((card) => card.state === homeState);
+
   const expectedActiveCard = (
     JSON.parse(fs.readFileSync(path.join(VAULT, '.agent_obsidian'), 'utf8').replace(/^\uFEFF/, ''))
       .current_card?.name ?? ''
@@ -537,7 +614,6 @@ async function main() {
   equal('colunas = pastas de estado', view.contentEl.querySelectorAll('.aob-column').length, stateFolders.length);
   equal('tiles = cards do board', view.contentEl.querySelectorAll('.aob-card').length, expectedCards);
   equal('três abas', view.contentEl.querySelectorAll('.aob-tab').length, 3);
-  check('badge de divergência aparece', view.contentEl.querySelectorAll('.aob-badge.is-warning').length > 0);
 
   const kanbanBefore = view.contentEl.querySelectorAll('.aob-card').length;
 
@@ -549,13 +625,16 @@ async function main() {
   check('painel de projetos lista os projetos encontrados', projectRows >= 1, `linhas: ${projectRows}`);
   check(
     'painel de projetos mostra o projeto do vault',
-    view.contentEl.textContent.includes('agent_obsidian'),
+    view.contentEl.textContent.includes(path.basename(VAULT)),
   );
-  check(
-    'painel de projetos mostra o card ativo',
-    expectedActiveCard !== '' && view.contentEl.textContent.includes(expectedActiveCard),
-    `esperado: ${expectedActiveCard}`,
-  );
+  if (expectedActiveCard === '') skip('card ativo no painel', 'o vault está sem current_card');
+  else {
+    check(
+      'painel de projetos mostra o card ativo',
+      view.contentEl.textContent.includes(expectedActiveCard),
+      `esperado: ${expectedActiveCard}`,
+    );
+  }
 
   const boardTab = [...view.contentEl.querySelectorAll('.aob-tab')].find(
     (button) => button.textContent === 'Kanban',
@@ -563,11 +642,10 @@ async function main() {
   boardTab.click();
   equal('kanban restaurado', view.contentEl.querySelectorAll('.aob-card').length, kanbanBefore);
 
-  const columns = [...view.contentEl.querySelectorAll('.aob-column')];
-  const inProgressColumn = columns.find(
-    (column) => column.querySelector('.aob-column-name')?.dataset.state === '2.in_progress',
-  );
-  check('coluna 2.in_progress existe', inProgressColumn !== undefined);
+  const stateLabelOf = (state) =>
+    view.contentEl.querySelector(`.aob-column-name[data-state="${state}"]`)?.textContent ?? '';
+  const homeLabel = stateLabelOf(homeState);
+  check(`coluna ${homeState} existe`, homeLabel !== '');
 
   const tick = () => new Promise((resolve) => window.setTimeout(resolve, 10));
   const tileTitled = (title) =>
@@ -581,10 +659,8 @@ async function main() {
   const copyItems = (menu) => menu.items.filter((item) => item.title.startsWith('Copiar para colar no agente — '));
   const itemTitled = (menu, pattern) => menu.items.find((item) => pattern.test(item.title));
 
-  const firstCard = inProgressColumn.querySelector('.aob-card');
-  check('há card em 2.in_progress', firstCard !== null);
-  const firstTitle = firstCard.querySelector('.aob-card-title').textContent;
-  firstCard.click();
+  const firstTitle = homeCard.title;
+  tileTitled(firstTitle).click();
   await tick();
   check('painel lateral não existe mais', view.contentEl.querySelector('.aob-aside') === null);
   equal('clicar no card divide a tela uma vez', splits, 1);
@@ -613,60 +689,44 @@ async function main() {
   equal('menu do card começa com Abrir ao lado', cardMenu.items[0]?.title, 'Abrir ao lado');
   const moveLabel = cardMenu.items.find((item) => item.title === 'Mover para…');
   check('menu tem o título Mover para…', moveLabel !== undefined && moveLabel.isLabel);
-  check('menu não oferece mover para o estado atual', !cardMenu.items.some((item) => item.title === 'Em andamento'));
-  check('menu oferece mover para Em revisão', cardMenu.items.some((item) => item.title === 'Em revisão'));
+  check('menu não oferece mover para o estado atual', !cardMenu.items.some((item) => item.title === homeLabel));
+  const otherLabels = stateFolders.filter((state) => state !== homeState).map(stateLabelOf);
+  check('menu oferece mover para os outros estados', otherLabels.every((label) => cardMenu.items.some((item) => item.title === label)), JSON.stringify(otherLabels));
   const copies = copyItems(cardMenu);
-  check('ação de copiar aparece no menu', copies.length > 0);
-
-  if (copies.length > 0) {
-    copies[0].callback();
+  const homeCommand = COMMAND_BY_STATE[homeState];
+  if (homeCommand === undefined) skip('copiar o comando do card', 'nenhum card em estado com comando de fluxo');
+  else {
+    check('ação de copiar aparece no menu', copies.length > 0);
+    copies[0]?.callback();
     await tick();
-    check('clipboard recebeu o texto', clipboard.length === 1, JSON.stringify(clipboard));
-    check(
-      'texto copiado é o comando configurado',
-      /^\/(start-card|work-on-card|review-card|complete-card) "/.test(clipboard[0] ?? ''),
+    equal('clipboard recebeu um texto', clipboard.length, 1);
+    equal(
+      'texto copiado é o comando do estado com o caminho absoluto do card',
       clipboard[0],
-    );
-    check(
-      'texto copiado usa o caminho absoluto do card',
-      /^\/work-on-card "[A-Za-z]:\/.*\.md"$/.test(clipboard[0] ?? ''),
-      clipboard[0],
+      `/${homeCommand} "${path.join(VAULT, homeCard.path).replace(/\\/g, '/')}"`,
     );
     check('copiar avisa que copiou', notices.some((notice) => String(notice).startsWith('Copiado')));
   }
   check('ação de review removida', copies.every((item) => !/review/i.test(item.title)), JSON.stringify(copies.map((item) => item.title)));
-  equal('ação de PR não aparece em card sem PR', copies.length, 1);
+  equal('ação de PR só aparece em card com PR', copies.some((item) => /PR/.test(item.title)), homeCard.hasPr);
 
-  const reviewColumn = [...view.contentEl.querySelectorAll('.aob-column')].find(
-    (column) => column.querySelector('.aob-column-name')?.dataset.state === '3.in_review',
-  );
-  check('coluna 3.in_review existe', reviewColumn !== undefined);
-  const reviewTiles = [...reviewColumn.querySelectorAll('.aob-card')];
-  const prTile =
-    reviewTiles.find(
-      (tile) => tile.querySelector('.aob-card-title')?.textContent === 'memoria operacional da IA',
-    ) ?? reviewTiles[0];
-  check('há card em 3.in_review', prTile !== undefined);
-  const prMenu = openTileMenu(prTile.querySelector('.aob-card-title').textContent);
-  const prCopy = copyItems(prMenu).find((item) => /PR/.test(item.title));
-  check('ação de nome e link do PR aparece em card com PR', prCopy !== undefined, JSON.stringify(prMenu.items.map((item) => item.title)));
-  if (prCopy) {
-    prCopy.callback();
+  const prCard = boardCards().find((card) => card.hasPr);
+  check('há card com pr_url válido no board', prCard !== undefined, 'nenhum card do vault tem pr_url no formato https://host/dono/repo/pull/N');
+  if (prCard !== undefined) {
+    const prMenu = openTileMenu(prCard.title);
+    const prCopy = copyItems(prMenu).find((item) => /PR/.test(item.title));
+    check('ação de nome e link do PR aparece em card com PR', prCopy !== undefined, JSON.stringify(prMenu.items.map((item) => item.title)));
+    prCopy?.callback();
     await tick();
     const prText = clipboard[clipboard.length - 1] ?? '';
     check('texto do PR segue "título -> url"', /^.+ -> https?:\/\/\S+$/.test(prText), prText);
   }
 
-  const activeTiles = view.contentEl.querySelectorAll('.aob-card.is-active');
-  check('existe card ativo destacado no kanban', activeTiles.length >= 1, `${activeTiles.length}`);
-  const highlighted = [...view.contentEl.querySelectorAll('.aob-card.is-active')].some(
-    (tile) => tile.querySelector('.aob-card-title')?.textContent === expectedActiveCard,
-  );
-  check(
-    'o current_card do projeto está destacado',
-    expectedActiveCard !== '' && highlighted,
-    `esperado: ${expectedActiveCard}`,
-  );
+  if (!boardCards().some((card) => card.title === expectedActiveCard)) skip('card ativo destacado no kanban', 'o current_card do vault não está no board');
+  else {
+    const activeTitles = [...view.contentEl.querySelectorAll('.aob-card.is-active .aob-card-title')].map((title) => title.textContent);
+    check('o current_card do projeto está destacado', activeTitles.includes(expectedActiveCard), `esperado: ${expectedActiveCard}`);
+  }
 
   const newCardButton = [...view.contentEl.querySelectorAll('.aob-button')].find(
     (button) => button.getAttribute('aria-label') === 'Novo card',
@@ -682,18 +742,21 @@ async function main() {
     noteLeaf.view = { getViewType: () => 'markdown', file: { path: vaultPath }, containerEl, contentEl };
     return noteLeaf;
   };
-  const firstCardPath = [...vaultData.byPath.keys()].find((key) => key.startsWith('board/2.in_progress/') && key.endsWith(`/${firstTitle}.md`));
-  const cardNote = noteLeafFor(firstCardPath);
+  const cardNote = noteLeafFor(homeCard.path);
   const otherNote = noteLeafFor('condensed memory/README.md');
   plugin.refreshNoteBars();
   const bar = cardNote.view.containerEl.querySelector('.aob-note-bar');
   check('nota de card ganha a barra de ações', bar !== null);
   check('barra fica entre o cabeçalho e o conteúdo da nota', bar?.nextElementSibling === cardNote.view.contentEl);
   check('nota que não é card fica sem barra', otherNote.view.containerEl.querySelector('.aob-note-bar') === null);
-  check('barra mostra o estado do card', bar?.querySelector('.aob-note-bar-state')?.textContent === 'Em andamento');
-  check('barra tem Mover para… e Copiar comando', bar?.querySelector('.aob-move') !== null && bar?.querySelector('.aob-copy-menu') !== null);
-  bar?.querySelector('.aob-copy-menu').click();
-  equal('Copiar comando da barra abre o mesmo menu de cópia', copyItems(menus[menus.length - 1]).length, copies.length);
+  check('barra mostra o estado do card', bar?.querySelector('.aob-note-bar-state')?.textContent === homeLabel);
+  const barCopyButton = bar?.querySelector('.aob-copy-menu') ?? null;
+  check('barra tem Mover para…', (bar?.querySelector('.aob-move') ?? null) !== null);
+  equal('barra só tem Copiar comando quando há o que copiar', barCopyButton !== null, copies.length > 0);
+  if (barCopyButton !== null) {
+    barCopyButton.click();
+    equal('Copiar comando da barra abre o mesmo menu de cópia', copyItems(menus[menus.length - 1]).length, copies.length);
+  }
   plugin.refreshNoteBars();
   equal('atualizar não duplica a barra', cardNote.view.containerEl.querySelectorAll('.aob-note-bar').length, 1);
   cardNote.detach();
@@ -728,23 +791,25 @@ async function main() {
   await flushSearch();
   equal('limpar a busca restaura a lista', rowCount(), kanbanBefore);
 
-  typeSearch(searchInput, 'memoria');
+  const searchWord = firstTitle.split(/\s+/).reduce((longest, word) => (word.length > longest.length ? word : longest));
+  const editedWord = `${searchWord.slice(0, 1)}§${searchWord.slice(1)}`;
+  typeSearch(searchInput, searchWord);
   await flushSearch();
   const rowsWithSearch = rowCount();
   check('busca existente encontra cards', rowsWithSearch > 0, `${rowsWithSearch}`);
   check('busca de palavra inteira mantém o foco', document.activeElement === searchInput);
 
-  searchInput.value = 'memXoria';
-  searchInput.setSelectionRange(4, 4);
+  searchInput.value = editedWord;
+  searchInput.setSelectionRange(2, 2);
   searchInput.dispatchEvent(new window.Event('input'));
   await flushSearch();
-  equal('edição no meio do texto mantém o valor digitado', searchInput.value, 'memXoria');
-  equal('edição no meio do texto mantém o cursor', searchInput.selectionStart, 4);
-  equal('edição no meio do texto mantém o fim da seleção', searchInput.selectionEnd, 4);
+  equal('edição no meio do texto mantém o valor digitado', searchInput.value, editedWord);
+  equal('edição no meio do texto mantém o cursor', searchInput.selectionStart, 2);
+  equal('edição no meio do texto mantém o fim da seleção', searchInput.selectionEnd, 2);
   check('edição no meio do texto mantém o foco', document.activeElement === searchInput);
   equal('texto editado é aplicado ao filtro', rowCount(), 0);
 
-  typeSearch(searchInput, 'memoria');
+  typeSearch(searchInput, searchWord);
   await flushSearch();
 
   const anchorFor = (key) => view.contentEl.querySelector(`.aob-filter-anchor[data-filter="${key}"]`);
@@ -781,8 +846,8 @@ async function main() {
   equal('botão de projeto inativo mostra só o nome', filterButton('project').textContent, 'Projeto');
   equal('estados começam todos marcados', filterButton('states').textContent, 'Estados: todos');
 
-  setStateShown('1.not_started', false);
-  equal('busca preservada ao mexer no filtro de estado', searchBox().value, 'memoria');
+  setStateShown(homeState, false);
+  equal('busca preservada ao mexer no filtro de estado', searchBox().value, searchWord);
   check('popover de estados continua aberto depois do clique', popoverFor('states') !== null);
   check('botão de estados conta os marcados', /^Estados: \d+ de \d+$/.test(filterButton('states').textContent), filterButton('states').textContent);
   const statesAfterChip = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
@@ -790,10 +855,10 @@ async function main() {
   );
   check(
     'busca compõe com o filtro de estado',
-    statesAfterChip.every((state) => state !== '1.not_started'),
+    statesAfterChip.every((state) => state !== homeState),
     JSON.stringify(statesAfterChip),
   );
-  setStateShown('1.not_started', true);
+  setStateShown(homeState, true);
   pressEscape();
   check('Escape fecha o popover', popoverFor('states') === null);
 
@@ -827,7 +892,7 @@ async function main() {
   setOperator('project', 'isEmpty');
   check('Está vazio esconde a lista de valores', popoverFor('project').querySelector('.aob-popover-list').classList.contains('aob-hidden'));
   equal('botão de projeto mostra está vazio', filterButton('project').textContent, 'Projeto: está vazio');
-  equal('busca preservada ao mexer no filtro de projeto', searchBox().value, 'memoria');
+  equal('busca preservada ao mexer no filtro de projeto', searchBox().value, searchWord);
   const projectsAfterFilter = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
     (row) => row.children[1].textContent,
   );
@@ -865,7 +930,7 @@ async function main() {
   check('filtro de ordenação existe', sortSelect !== null);
   sortSelect.value = 'title';
   sortSelect.dispatchEvent(new window.Event('change'));
-  equal('busca preservada ao trocar a ordenação', searchBox().value, 'memoria');
+  equal('busca preservada ao trocar a ordenação', searchBox().value, searchWord);
   const titlesSorted = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].map(
     (row) => row.children[0].textContent,
   );
@@ -882,7 +947,7 @@ async function main() {
   check('filtro de data existe', sinceInput !== null);
   sinceInput.value = '2020-01-01';
   sinceInput.dispatchEvent(new window.Event('change'));
-  equal('busca preservada ao mexer no filtro de data', searchBox().value, 'memoria');
+  equal('busca preservada ao mexer no filtro de data', searchBox().value, searchWord);
   check('filtro de data mantém a busca aplicada', rowCount() <= rowsWithSearch, `${rowCount()} vs ${rowsWithSearch}`);
   view.contentEl.querySelector('.aob-since input[type="date"]').value = '';
   view.contentEl.querySelector('.aob-since input[type="date"]').dispatchEvent(new window.Event('change'));
@@ -909,7 +974,7 @@ async function main() {
     'indicador de pendentes removido dos tiles',
     !/\d+\/\d+ pendentes/.test(view.contentEl.textContent),
   );
-  const otherStates = stateFolders.filter((state) => state !== '2.in_progress');
+  const otherStates = stateFolders.filter((state) => state !== homeState);
   for (const state of otherStates) setStateShown(state, false);
   pressEscape();
   equal(
@@ -940,8 +1005,8 @@ async function main() {
     }
     return null;
   };
-  const victimEntry = firstCardUnder('board/2.in_progress');
-  check('harness encontra card em 2.in_progress', victimEntry !== null);
+  const victimEntry = firstCardUnder(`board/${homeState}`);
+  check(`harness encontra card em ${homeState}`, victimEntry !== null);
   const victim = victimEntry.file;
   vaultData.byPath.delete(victim.path);
   victimEntry.folder.children = victimEntry.folder.children.filter((child) => child.path !== victim.path);
@@ -953,12 +1018,13 @@ async function main() {
     visibleBeforeDelete - 1,
   );
 
-  const createdPath = 'board/2.in_progress/card de teste do harness.md';
+  const createdPath = `board/${homeState}/card de teste do harness.md`;
+  const divergentStatus = homeState === '4.done' ? 'Not Started' : 'Done';
   overrides.set(
     createdPath,
     [
       '---',
-      'status: In Progress',
+      `status: ${divergentStatus}`,
       'pr_url: https://github.com/org/repo/pull/1',
       '---',
       '',
@@ -972,7 +1038,7 @@ async function main() {
   );
   const createdFile = new TFile(createdPath, { mtime: Date.now(), ctime: 0, size: 10, type: 'file' });
   vaultData.byPath.set(createdPath, createdFile);
-  vaultData.folders.get('board/2.in_progress').children.push(createdFile);
+  vaultData.folders.get(`board/${homeState}`).children.push(createdFile);
   vault.emit('create', createdFile);
   await new Promise((resolve) => window.setTimeout(resolve, 800));
   equal(
@@ -984,6 +1050,11 @@ async function main() {
   const createdTile = tileTitled('card de teste do harness');
   check('card criado aparece no kanban', createdTile !== undefined);
   if (createdTile) {
+    equal(
+      'selo de divergência aparece só nos estados do fluxo',
+      [...createdTile.querySelectorAll('.aob-badge.is-warning')].some((badge) => badge.textContent === `status ${divergentStatus}`),
+      !['0.backlog', '5.archived'].includes(homeState),
+    );
     check('tile do kanban é arrastável', createdTile.getAttribute('draggable') === 'true');
     const createdMenu = openTileMenu('card de teste do harness');
     const openPr = itemTitled(createdMenu, /^Abrir PR/);
@@ -1000,7 +1071,7 @@ async function main() {
         'card de teste do harness -> https://github.com/org/repo/pull/1',
       );
     }
-    const createdNote = noteLeafFor('board/2.in_progress/card de teste do harness.md');
+    const createdNote = noteLeafFor(createdPath);
     plugin.refreshNoteBars();
     const prLink = createdNote.view.containerEl.querySelector('.aob-note-bar a.aob-open-pr');
     check('barra da nota com PR mostra o link do PR', prLink !== null);
@@ -1061,12 +1132,12 @@ async function main() {
       JSON.stringify(workTypeOptions),
     );
     const tilesWithAnyType = view.contentEl.querySelectorAll('.aob-card').length;
-    const otherTypeTiles = view.contentEl.querySelectorAll('.aob-card .aob-work-type').length;
+    const otherTypeTiles = view.contentEl.querySelectorAll('.aob-card .is-work-type').length;
     setChecked(boxFor('workType', 'implementation'), true);
     equal('botão de tipo resume o valor', filterButton('workType').textContent, 'Tipo: implementation');
     equal(
       'filtrar por implementation esconde os cards de outros tipos',
-      JSON.stringify([view.contentEl.querySelectorAll('.aob-card').length, view.contentEl.querySelectorAll('.aob-card .aob-work-type').length]),
+      JSON.stringify([view.contentEl.querySelectorAll('.aob-card').length, view.contentEl.querySelectorAll('.aob-card .is-work-type').length]),
       JSON.stringify([tilesWithAnyType - otherTypeTiles, 0]),
     );
     clearFilter('workType');
@@ -1134,7 +1205,7 @@ async function main() {
     pressEscape();
   }
 
-  const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]:not(.is-origin):not(.is-error)')];
+  const repoBadges = [...view.contentEl.querySelectorAll('.aob-card .aob-badge[title]:not(.is-origin):not(.is-error):not(.is-warning):not(.is-active):not(.is-work-type)')];
   check(
     'badge de projeto do card mostra só o nome do repo, com o slug no title',
     repoBadges.length > 0 &&
@@ -1142,25 +1213,31 @@ async function main() {
     JSON.stringify(repoBadges.slice(0, 3).map((badge) => [badge.textContent, badge.getAttribute('title')])),
   );
 
-  const notifierButton = activateFor('Sistema de regras mais robusto');
-  check(
+  const checkActivation = (name, card, missingReason) => {
+    if (card === undefined) {
+      skip(name, missingReason);
+      return;
+    }
+    const button = activateFor(card.title);
+    check(name, button !== null && !button.disabled, `${card.title}: ${button === null ? 'sem item' : 'desabilitado'}`);
+  };
+  const projectCards = cardsWithIndexedProject();
+  checkActivation(
     'ativar habilitado quando o projeto tem state e a pasta não casa com o repo',
-    notifierButton !== null && !notifierButton.disabled,
-    notifierButton === null ? 'sem item' : 'desabilitado',
+    projectCards.find((card) => card.acceptsActivation && !card.folderMatchesRepo),
+    'nenhum card de projeto com state e pasta de nome diferente do repo',
   );
-
-  const cofferButton = activateFor('Ajuda contextual em cada item do dashboard');
-  check(
+  checkActivation(
     'ativar habilitado por fallback quando a pasta ainda não tem state',
-    cofferButton !== null && !cofferButton.disabled,
-    cofferButton === null ? 'sem item' : 'desabilitado',
+    projectCards.find((card) => !card.hasStateFile),
+    'nenhum card de projeto sem .agent_obsidian',
   );
 
-  const perfFolder = vaultData.folders.get('board/2.in_progress');
+  const perfFolder = vaultData.folders.get(`board/${homeState}`);
   const baseTiles = view.contentEl.querySelectorAll('.aob-card').length;
   const syntheticFiles = [];
   for (let index = 0; index < 500; index += 1) {
-    const relativePath = `board/2.in_progress/card sintetico ${index}.md`;
+    const relativePath = `board/${homeState}/card sintetico ${index}.md`;
     const file = new TFile(relativePath, { mtime: Date.now(), ctime: 0, size: 10, type: 'file' });
     vaultData.byPath.set(relativePath, file);
     perfFolder.children.push(file);
@@ -1195,6 +1272,7 @@ async function main() {
   await view.refresh();
   equal('board sintético removido', view.contentEl.querySelectorAll('.aob-card').length, baseTiles);
 
+  for (const reason of skipped) console.log(`  - não verificado: ${reason}`);
   const total = passed + failures.length;
   if (failures.length > 0) {
     console.error(`\n${failures.length} de ${total} verificações falharam:\n`);

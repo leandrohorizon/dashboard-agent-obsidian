@@ -41,7 +41,7 @@ fora do vault) e Node.js 20+ para build.
 npm run watch     # rebuild contínuo
 npm run verify    # typecheck + testes unitários + build + teste de integração
 npm test          # 194 verificações das funções puras
-npm run smoke     # 95 verificações de integração contra um vault real
+npm run smoke     # verificações de integração contra um vault real, sem depender de card específico
 ```
 
 O teste de integração carrega o `main.js` gerado com um `obsidian` stub e um
