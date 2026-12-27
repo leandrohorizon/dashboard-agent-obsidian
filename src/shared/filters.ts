@@ -78,6 +78,24 @@ export function applyFilterRules(cards: BoardCard[], rules: FilterRules): BoardC
   }, cards);
 }
 
+export function availableFieldValues(
+  cards: BoardCard[],
+  rules: FilterRules,
+  field: FilterField,
+  fixedValues: readonly string[] = [],
+): string[] {
+  const otherRules = { ...rules, [field]: emptyFilterRules()[field] };
+  const fromCards = applyFilterRules(cards, otherRules).flatMap((card) => cardFieldValues(card, field));
+  const fixed = hasActiveRules(otherRules) ? [] : fixedValues;
+  const available = uniqueSorted([...fixed, ...fromCards]);
+  const selectedElsewhere = rules[field].values.filter((value) => !available.includes(value));
+  return [...available, ...selectedElsewhere];
+}
+
+function uniqueSorted(values: string[]): string[] {
+  return [...new Set(values)].sort((left, right) => left.localeCompare(right));
+}
+
 export function toggleRuleValue(rule: FilterRule, value: string): FilterRule {
   const values = rule.values.includes(value)
     ? rule.values.filter((entry) => entry !== value)

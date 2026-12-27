@@ -45,6 +45,7 @@ import {
 } from '../src/projects/projectIndex';
 import {
   applyFilterRules,
+  availableFieldValues,
   emptyFilterRules,
   hasActiveRules,
   parseFilterRules,
@@ -973,6 +974,48 @@ equal('sem regras ativas nada é filtrado', names(applyFilterRules(allFilterCard
 equal('regra Está vazio conta como ativa', hasActiveRules({ ...emptyFilterRules(), feature: featureRule('isEmpty') }), true);
 equal('regras vazias não contam como ativas', hasActiveRules(emptyFilterRules()), false);
 equal('projeto Está vazio acha o card sem projeto', names(applyFilterRules(allFilterCards, { ...emptyFilterRules(), project: { field: 'project', operator: 'isEmpty', values: [] } })), 'e');
+
+const ALPHA = 'github.com/org/alpha';
+const BETA = 'github.com/org/beta';
+const byProject = (operator: FilterRule['operator'], values: string[] = []): FilterRule => ({
+  field: 'project',
+  operator,
+  values,
+});
+const withRules = (rules: Partial<FilterRules>): FilterRules => ({ ...emptyFilterRules(), ...rules });
+const optionCard = (repo: string, feature: string | null, owner: string, workType: string): BoardCard =>
+  ({ repo, feature, owner, workType, origin: null }) as BoardCard;
+const optionCards = [
+  optionCard(ALPHA, 'login', 'ana', 'implementation'),
+  optionCard(ALPHA, 'pagamento', 'bia', 'report'),
+  optionCard(BETA, 'login', 'bia', 'implementation'),
+  optionCard(BETA, 'relatorio', 'bia', 'epic'),
+  optionCard(BETA, null, 'caio', 'epic'),
+];
+
+equal('sem filtro ativo a lista de features fica completa', availableFieldValues(optionCards, emptyFilterRules(), 'feature'), ['login', 'pagamento', 'relatorio']);
+equal('projeto marcado restringe as features', availableFieldValues(optionCards, withRules({ project: byProject('contains', [ALPHA]) }), 'feature'), ['login', 'pagamento']);
+equal('feature marcada restringe os projetos', availableFieldValues(optionCards, withRules({ feature: featureRule('contains', ['relatorio']) }), 'project'), [BETA]);
+equal('o próprio campo não se restringe', availableFieldValues(optionCards, withRules({ project: byProject('contains', [ALPHA]) }), 'project'), [ALPHA, BETA]);
+equal(
+  'filtros de dois campos restringem juntos um terceiro',
+  availableFieldValues(
+    optionCards,
+    withRules({ project: byProject('contains', [BETA]), owner: { field: 'owner', operator: 'contains', values: ['bia'] } }),
+    'feature',
+  ),
+  ['login', 'relatorio'],
+);
+equal('Não contém também restringe os outros campos', availableFieldValues(optionCards, withRules({ project: byProject('notContains', [BETA]) }), 'owner'), ['ana', 'bia']);
+equal('Está vazio também restringe os outros campos', availableFieldValues(optionCards, withRules({ feature: featureRule('isEmpty') }), 'owner'), ['caio']);
+equal('Não está vazio também restringe os outros campos', availableFieldValues(optionCards, withRules({ feature: featureRule('isNotEmpty') }), 'owner'), ['ana', 'bia']);
+equal(
+  'valor marcado que não combina mais continua na lista',
+  availableFieldValues(optionCards, withRules({ project: byProject('contains', [ALPHA]), feature: featureRule('contains', ['relatorio']) }), 'feature'),
+  ['login', 'pagamento', 'relatorio'],
+);
+equal('sem outro filtro ativo os valores fixos aparecem', availableFieldValues(optionCards, emptyFilterRules(), 'workType', ['experiment']), ['epic', 'experiment', 'implementation', 'report']);
+equal('com outro filtro ativo só os tipos com card aparecem', availableFieldValues(optionCards, withRules({ project: byProject('contains', [ALPHA]) }), 'workType', ['experiment']), ['implementation', 'report']);
 
 equal('marcar valor acrescenta', toggleRuleValue(featureRule('contains', ['login']), 'pagamento').values, ['login', 'pagamento']);
 equal('marcar de novo remove', toggleRuleValue(featureRule('contains', ['login']), 'login').values, []);

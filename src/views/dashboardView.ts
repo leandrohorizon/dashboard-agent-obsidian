@@ -63,7 +63,7 @@ import {
   EMPTY_RESULT_MESSAGES,
   OPERATOR_LABELS,
   applyFilterRules,
-  cardFieldValues,
+  availableFieldValues,
   emptyFilterRules,
   emptyResultKind,
   hasActiveRules,
@@ -743,13 +743,15 @@ export class DashboardView extends ItemView {
 
   private ruleOptions(field: FilterField): FilterOption[] {
     if (this.scan === null) return [];
-    const rule = this.host.settings.filters[field];
-    const fromCards = this.scan.cards.map((card) => cardFieldValues(card, field)[0] ?? null);
+    const { cards } = this.scan;
+    const rules = this.host.settings.filters;
     const fixed: readonly string[] =
       field === 'workType' ? WORK_TYPES : field === 'origin' ? ORIGIN_VALUES : [];
-    const present = uniqueValues([...fixed, ...fromCards]);
-    const values = [...present, ...rule.values.filter((value) => !present.includes(value))];
-    if (field === 'project') return projectFilterOptions(values);
+    const values = availableFieldValues(cards, rules, field, fixed);
+    if (field === 'project') {
+      const everyProject = availableFieldValues(cards, { ...emptyFilterRules(), project: rules.project }, 'project');
+      return projectFilterOptions(everyProject).filter((option) => values.includes(option.value));
+    }
     if (field === 'origin') return values.map((value) => ({ value, label: originLabel(value) }));
     return values.map((value) => ({ value, label: value }));
   }
@@ -1794,12 +1796,6 @@ export class DashboardView extends ItemView {
     this.selectedPath = created.path;
     await this.refresh();
   }
-}
-
-function uniqueValues(values: Array<string | null>): string[] {
-  return [...new Set(values.filter((value): value is string => value !== null))].sort((left, right) =>
-    left.localeCompare(right),
-  );
 }
 
 interface FocusSnapshot {
