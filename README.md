@@ -148,6 +148,10 @@ estados, texto (título e `Descrição`), data e ordenação.
   valores com seleção múltipla; **Limpar** zera aquele filtro. Muda na hora;
   fecha com clique fora ou Escape. Esses quatro filtros ficam salvos nas
   settings (`filters`).
+- **Um filtro restringe a lista dos outros:** com um projeto marcado, Feature,
+  Tipo, Owner e Origem só oferecem valores que existem nos cards dele, e
+  vice-versa. O filtro não restringe a própria lista, e valor já marcado continua
+  nela para poder ser desmarcado. Estados, texto e data não mudam as listas.
 - **Estados** mostra "todos" ou "N de M" e abre a lista de estados com
   **todos** e **nenhum**; o Kanban só desenha as colunas marcadas.
 - **Tipo** é o `work_type` do card. Card sem `work_type` conta como

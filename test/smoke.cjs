@@ -1092,6 +1092,28 @@ async function main() {
     pressEscape();
   }
 
+  const optionsOf = (key) => valueBoxes(key).map((box) => box.getAttribute('data-value'));
+  const everyFeature = optionsOf('feature');
+  const everyProject = optionsOf('project');
+  const narrowingProject = everyProject.find((project) => {
+    setChecked(boxFor('project', project), true);
+    const narrowed = optionsOf('feature');
+    clearFilter('project');
+    return narrowed.length > 0 && narrowed.length < everyFeature.length;
+  });
+  check('algum projeto restringe a lista de features', narrowingProject !== undefined);
+  if (narrowingProject !== undefined) {
+    setChecked(boxFor('project', narrowingProject), true);
+    const [projectFeature] = optionsOf('feature');
+    equal('projeto marcado não restringe a própria lista', JSON.stringify(optionsOf('project')), JSON.stringify(everyProject));
+    clearFilter('project');
+    setChecked(boxFor('feature', projectFeature), true);
+    check('feature marcada mantém o projeto dela na lista', optionsOf('project').includes(narrowingProject));
+    clearFilter('feature');
+    equal('limpar os filtros devolve todas as features', JSON.stringify(optionsOf('feature')), JSON.stringify(everyFeature));
+  }
+  pressEscape();
+
   check('filtro de origem existe', filterButton('origin') !== null);
   if (filterButton('origin') !== null) {
     const originOptions = valueBoxes('origin').map((box) => box.getAttribute('data-value'));
