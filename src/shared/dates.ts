@@ -74,14 +74,6 @@ export function isOnOrAfter(value: DateValue, since: DateValue): boolean {
   return value.time >= since.time;
 }
 
-export function formatDateValue(value: DateValue): string {
-  if (value.kind === 'valid') return value.iso;
-  if (value.kind === 'invalid') return `${value.raw} (inválida)`;
-  return '';
-}
-
-const BRAZILIAN_DATE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
-
 export function formatDateBr(value: DateValue): string {
   if (value.kind === 'valid') return formatIsoAsBr(value.iso);
   if (value.kind === 'invalid') return `${value.raw} (inválida)`;
@@ -91,13 +83,4 @@ export function formatDateBr(value: DateValue): string {
 export function formatIsoAsBr(iso: string): string {
   const [year, month, day] = iso.split('-');
   return `${day}/${month}/${year}`;
-}
-
-export function parseDateBr(raw: string): DateValue {
-  const text = raw.trim();
-  if (text === '') return { kind: 'empty' };
-  const match = BRAZILIAN_DATE.exec(text);
-  if (!match) return { kind: 'invalid', raw: text };
-  const built = fromParts(Number(match[3]), Number(match[2]), Number(match[1]));
-  return built ?? { kind: 'invalid', raw: text };
 }

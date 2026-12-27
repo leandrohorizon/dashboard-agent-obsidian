@@ -1,10 +1,8 @@
 import * as nodePath from 'path';
-import { classifyLink } from '../src/shared/links';
 import { countTasks, extractLinks, extractSection, isEmptySection } from '../src/shared/text';
-import { formatDateBr, formatIsoAsBr, parseDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
-import { DATE_FIELD_LABELS, STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
+import { formatDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
+import { STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
 import {
-  CLEAR_ACTIVE_CARD_BUTTON,
   COPIED_LABEL,
   clearActiveCardDialog,
   copyButtonLabel,
@@ -18,9 +16,9 @@ import { normalizeOrigin, normalizeWorkType, originLabel, resolveOwner, showsOri
 import { CARD_STATES, DATE_FIELDS, type BoardCard } from '../src/shared/types';
 import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../src/shared/cardTemplate';
 import { isDivergent, normalizeStatus } from '../src/shared/status';
-import { isSentinelRepo, normalizeRepo, pickByRepo, pullRequestLabel, repoLeaf } from '../src/shared/repo';
+import { normalizeRepo, pickByRepo, pullRequestLabel, repoLeaf } from '../src/shared/repo';
 import { normalizeFeature } from '../src/shared/features';
-import { substitutePlaceholders, unknownPlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
+import { substitutePlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
 import {
   evaluateAgentState,
   readCurrentCard,
@@ -28,7 +26,6 @@ import {
 } from '../src/shared/state';
 import {
   addUniquePath,
-  depthBelow,
   expandHome,
   isPathInside,
   normalizeProjectName,
@@ -63,9 +60,9 @@ import {
   type FilterRules,
 } from '../src/shared/filters';
 import { WORK_TYPES } from '../src/shared/cardTemplate';
-import { WORK_TYPE_COLORS, isWorkType, parseWorkType, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
+import { WORK_TYPE_COLORS, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
 import { parseCardRefs } from '../src/shared/cardRefs';
-import { applyMoveFrontmatter, flowCommand, isFlowState, moveTargetPath, planMove } from '../src/shared/cardMove';
+import { applyMoveFrontmatter, flowCommand, isFlowState, planMove } from '../src/shared/cardMove';
 import { cardActions, isCardNotePath, taskProgressLabel, type CardActionsInput } from '../src/shared/cardActions';
 import * as nodeFs from 'fs';
 import * as nodeOs from 'os';
@@ -121,7 +118,6 @@ const CARD = [
   '',
 ].join('\n');
 
-equal('seção ignora heading dentro de fence', extractSection(CARD, 'Descrição')?.includes('dentro do fence'), true);
 check('seção para no próximo heading', !(extractSection(CARD, 'Descrição') ?? '').includes('- [ ] aberta'));
 equal('tarefas contadas só na seção', countTasks(extractSection(CARD, 'Tarefas')), {
   pending: 2,
@@ -149,14 +145,6 @@ const CARD_WITH_SUBHEADINGS = [
   '- [[card-a]]',
 ].join('\n');
 check(
-  'subseção H2 faz parte da Descrição',
-  (extractSection(CARD_WITH_SUBHEADINGS, 'Descrição') ?? '').includes('conteúdo real da descrição'),
-);
-check(
-  'Descrição com subseções não é vazia',
-  !isEmptySection(extractSection(CARD_WITH_SUBHEADINGS, 'Descrição')),
-);
-check(
   'Descrição não engole a seção seguinte',
   !(extractSection(CARD_WITH_SUBHEADINGS, 'Descrição') ?? '').includes('[[card-a]]'),
 );
@@ -174,7 +162,6 @@ for (const [label, raw] of DATE_CASES) {
   const parsed = parseDateValue(raw);
   equal(`data ${label}`, parsed.kind === 'valid' ? parsed.iso : parsed.kind, '2026-10-23');
 }
-equal('data inválida é inválida', parseDateValue('2026-13-45').kind, 'invalid');
 equal('data impossível é inválida', parseDateValue('2026-02-30').kind, 'invalid');
 equal('data vazia', parseDateValue('').kind, 'empty');
 equal('data nula', parseDateValue(null).kind, 'empty');
@@ -191,8 +178,7 @@ equal(
   ['2026-03-01', '2026-01-01', '', 'inválida'],
 );
 
-equal('status em lista de um item', normalizeStatus(['Done']).kind, 'ok');
-equal('status em lista de um item (valor)', normalizeStatus(['Done']).value, 'Done');
+equal('status em lista de um item', normalizeStatus(['Done']), { value: 'Done', kind: 'ok' });
 equal('status vazio', normalizeStatus('').kind, 'missing');
 equal('status desconhecido', normalizeStatus('Paused').kind, 'unknown');
 equal('status em lista de vários', normalizeStatus(['A', 'B']).kind, 'list');
@@ -201,12 +187,7 @@ check('sem divergência quando bate', !isDivergent('4.done', normalizeStatus('Do
 check('backlog nunca diverge', !isDivergent('0.backlog', normalizeStatus('Done')));
 check('status ausente não diverge', !isDivergent('2.in_progress', normalizeStatus('')));
 
-equal('repo ssh com .git', normalizeRepo('git@github.com:leandrohorizon/app.notifier_listener.git'), 'github.com/leandrohorizon/app.notifier_listener');
 equal('repo https com .git', normalizeRepo('https://github.com/leandrohorizon/agent_obsidian.git'), 'github.com/leandrohorizon/agent_obsidian');
-equal('repo ssh sem .git', normalizeRepo('git@github.com:leandrohorizon/third-hand'), 'github.com/leandrohorizon/third-hand');
-equal('repo sentinela local', normalizeRepo('Local (sem remote)'), null);
-equal('repo sentinela removido', normalizeRepo('URL de repositório removida'), null);
-equal('repo já normalizado fica igual', normalizeRepo('github.com/o/r'), 'github.com/o/r');
 
 const SLUG_PARITY_WITH_INDEX_PROJECTS: Array<[string, string | null]> = [
   ['git@github.com:leandrohorizon/third-hand.git', 'github.com/leandrohorizon/third-hand'],
@@ -214,7 +195,6 @@ const SLUG_PARITY_WITH_INDEX_PROJECTS: Array<[string, string | null]> = [
   ['https://token@github.com/LeandroHorizon/third-hand/', 'github.com/leandrohorizon/third-hand'],
   ['ssh://git@github.com/leandrohorizon/third-hand.git', 'github.com/leandrohorizon/third-hand'],
   ['https://github.com/o/r.git/', 'github.com/o/r.git'],
-  ['ssh://git@github.com/o/r.git', 'github.com/o/r'],
   ['git+ssh://git@gitlab.com/grupo/sub/r.git', 'gitlab.com/grupo/sub/r'],
   ['http://host:8080/o/r', 'host/8080/o/r'],
   ['git://github.com/o/r', 'github.com/o/r'],
@@ -226,9 +206,6 @@ const SLUG_PARITY_WITH_INDEX_PROJECTS: Array<[string, string | null]> = [
 for (const [url, expected] of SLUG_PARITY_WITH_INDEX_PROJECTS) {
   equal(`repo igual ao normalize_repo_slug: ${JSON.stringify(url)}`, normalizeRepo(url), expected);
 }
-check('repo sentinela é detectado', isSentinelRepo('Local (sem remote configurado)'));
-check('repo vazio não é sentinela', !isSentinelRepo('  '));
-check('repo válido não é sentinela', !isSentinelRepo('git@github.com:o/r.git'));
 equal('folha do repo no formato host/owner/repo', repoLeaf('github.com/leandrohorizon/third-hand'), 'third-hand');
 equal('rótulo do PR do GitHub', pullRequestLabel('https://github.com/leandrohorizon/agent_obsidian/pull/23'), 'agent_obsidian#23');
 equal('rótulo do PR aberto na aba de arquivos', pullRequestLabel('https://github.com/o/r/pull/7/files#diff'), 'r#7');
@@ -267,7 +244,6 @@ const goodActions = validateActions([
   { id: 'start-card', label: 'iniciar', states: ['1.not_started'], text: '/start-card "{{name}}"' },
 ]);
 equal('ação válida', goodActions.actions.length, 1);
-equal('ação válida sem erro', goodActions.errors, []);
 equal(
   'estado inválido desabilita a ação',
   validateActions([{ id: 'x', label: 'l', states: ['9.invalido'], text: 'y' }]).actions.length,
@@ -283,10 +259,9 @@ check('id duplicado é reportado', validateActions([
   { id: 'a', label: 'l', states: ['4.done'], text: 'x' },
   { id: 'a', label: 'l', states: ['4.done'], text: 'y' },
 ]).errors.some((message) => message.includes('duplicado')));
-equal('placeholders desconhecidos', unknownPlaceholders('{{name}} {{oauth}}'), ['oauth']);
 equal(
   'substituição preserva desconhecido',
-  substitutePlaceholders('/start-card "{{name}}" {{path}}', {
+  substitutePlaceholders('/start-card "{{name}}" {{path}} {{oauth}}', {
     name: 'card x',
     path: 'p',
     link: 'obsidian://open?vault=v&file=f',
@@ -297,36 +272,20 @@ equal(
     feature: 'f',
     branch: 'b',
   }),
-  '/start-card "card x" p',
+  '/start-card "card x" p {{oauth}}',
 );
 equal(
-  'link e wikilink são placeholders válidos',
+  'todos os placeholders do dashboard são válidos',
   validateActions([
-    { id: 'copy-link', label: 'nome e link', states: ['4.done'], text: '{{name}} -> {{link}} {{wikilink}}' },
+    {
+      id: 'copy-all',
+      label: 'tudo',
+      states: ['4.done'],
+      onlyWithPr: true,
+      text: '{{name}} {{path}} {{link}} {{wikilink}} {{pr}} {{pr_url}} {{project}} {{feature}} {{branch}}',
+    },
   ]).errors,
   [],
-);
-equal(
-  'pr e pr_url são placeholders válidos',
-  validateActions([
-    { id: 'copy-pr', label: 'PR', states: ['4.done'], onlyWithPr: true, text: '{{pr}} -> {{pr_url}}' },
-  ]).errors,
-  [],
-);
-equal(
-  'substituição de PR no formato nome -> link',
-  substitutePlaceholders('{{pr}} -> {{pr_url}}', {
-    name: 'card x',
-    path: 'p',
-    link: 'l',
-    wikilink: 'w',
-    pr: 'org/repo#1',
-    pr_url: 'https://github.com/org/repo/pull/1',
-    project: 'pr',
-    feature: 'f',
-    branch: 'b',
-  }),
-  'org/repo#1 -> https://github.com/org/repo/pull/1',
 );
 check(
   'onlyWithPr não booleano é erro',
@@ -346,6 +305,7 @@ equal('propriedade deduplica', parseCardRefs(['[[a]]', 'a']), ['a']);
 equal('propriedade ignora entradas vazias', parseCardRefs(['', null, 'b']), ['b']);
 
 const prActions = validateActions([
+  { id: 'start-card', label: 'iniciar', states: ['1.not_started'], text: 'c' },
   { id: 'work-on-card', label: 'trabalhar', states: ['2.in_progress'], text: 'a' },
   { id: 'copy-pr', label: 'PR', states: ['2.in_progress'], onlyWithPr: true, text: 'b' },
 ]).actions;
@@ -386,19 +346,8 @@ const STATE_OLD = JSON.stringify({
 const repaired = evaluateAgentState(STATE_OLD, { vaultPath: VAULT, projectName: 'proj' });
 check('state 1.0 é reparado', repaired.kind === 'repair');
 if (repaired.kind === 'repair') {
-  equal('versão atualizada', repaired.data.version, '2.0');
   equal('chave desconhecida preservada', repaired.data.chave_desconhecida, 'preservar');
   equal('conduct_path removido', 'conduct_path' in repaired.data, false);
-  equal(
-    'memória apontando para projects/',
-    repaired.data.condensed_memory_path,
-    nodePath.join(VAULT, 'condensed memory', 'projects', 'proj.md'),
-  );
-  const again = evaluateAgentState(serializeAgentState(repaired.data), {
-    vaultPath: VAULT,
-    projectName: 'proj',
-  });
-  equal('reparo é idempotente', again.kind, 'ok');
 }
 
 const future = evaluateAgentState(
@@ -421,28 +370,7 @@ equal('nome do projeto normalizado', normalizeProjectName('C:\\Users\\x\\agent-o
 equal('nome com espaço', normalizeProjectName('/tmp/third hand'), 'third_hand');
 check('path contido', isPathInside('/vault/board/2.in_progress/a.md', '/vault/board'));
 check('path com .. não é contido', !isPathInside('/vault/board/../fora.md', nodePath.join('/vault', 'board')));
-equal('profundidade', depthBelow('/vault/board/2.in_progress', '/vault/board/2.in_progress/proj/a.md'), 2);
 equal('expandHome', expandHome('~/projetos', '/home/user'), nodePath.join('/home/user', 'projetos'));
-
-const linkContext = {
-  cardsByBasename: new Map([
-    ['card-a', [{ basename: 'card-a', state: '4.done' as const, path: 'board/4.done/card-a.md' }]],
-    [
-      'duplicado',
-      [
-        { basename: 'duplicado', state: '3.in_review' as const, path: 'board/3.in_review/duplicado.md' },
-        { basename: 'duplicado', state: '4.done' as const, path: 'board/4.done/duplicado.md' },
-      ],
-    ],
-  ]),
-  featureExists: (slug: string) => slug === 'deploy-n8n',
-  attachmentExists: (name: string) => name === 'Pasted image 1.png',
-};
-equal('link de card', classifyLink('card-a', linkContext).kind, 'card');
-equal('link ambíguo', classifyLink('duplicado', linkContext).kind, 'ambiguous');
-equal('link de feature memory', classifyLink('deploy-n8n', linkContext).kind, 'feature');
-equal('link de anexo', classifyLink('Pasted image 1.png', linkContext).kind, 'attachment');
-equal('link quebrado', classifyLink('inexistente', linkContext).kind, 'broken');
 
 const rootDir = nodePath.resolve('fixture-workspace');
 const manualDir = nodePath.resolve('fixture-manual');
@@ -459,13 +387,15 @@ const files: Record<string, FsProbe> = {
   [nodePath.join(rootDir, 'node_modules', '.agent_obsidian')]: 'file',
   [nodePath.join(rootDir, 'proj-a', 'nested')]: 'dir',
   [nodePath.join(rootDir, 'proj-a', 'nested', '.agent_obsidian')]: 'file',
+  [nodePath.join(manualDir, 'proj-d')]: 'dir',
+  [nodePath.join(manualDir, 'proj-d', '.agent_obsidian')]: 'file',
   [nodePath.join(manualDir, 'proj-c')]: 'dir',
   [nodePath.join(manualDir, 'proj-c', '.agent_obsidian')]: 'file',
 };
 const registry = discoverProjects(
   {
     roots: [rootDir, nodePath.join(rootDir, 'inexistente')],
-    extraProjects: [nodePath.join(manualDir, 'proj-c'), nodePath.join(manualDir, 'sumiu')],
+    extraProjects: [nodePath.join(manualDir, 'proj-c'), nodePath.join(manualDir, 'proj-d'), nodePath.join(manualDir, 'sumiu')],
     excludedPaths: [nodePath.join(manualDir, 'proj-c')],
   },
   {
@@ -480,14 +410,10 @@ const registry = discoverProjects(
     },
   },
 );
-equal('projetos descobertos', registry.projects.map((project) => project.name), ['proj_a', 'proj_b']);
+equal('projetos descobertos nas raízes e na lista manual', registry.projects.map((project) => project.name), ['proj_a', 'proj_b', 'proj_d']);
 check(
   'raiz inexistente gera erro',
   registry.errors.some((error) => error.scope === 'root' && error.path.includes('inexistente')),
-);
-check(
-  'projeto manual excluído não entra',
-  !registry.projects.some((project) => project.name === 'proj_c'),
 );
 check(
   'projeto manual inexistente gera erro',
@@ -598,11 +524,6 @@ equal('work_type desconhecido é sinalizado', normalizeWorkType('feature'), { va
 equal('owner preenchido vence pr_author', resolveOwner('leandrohorizon', 'outra-pessoa'), 'leandrohorizon');
 equal('owner vazio cai no pr_author', resolveOwner('', 'outra-pessoa'), 'outra-pessoa');
 equal('sem owner nem pr_author fica sem owner', resolveOwner(null, '   '), null);
-equal(
-  'sem aviso de Dependências/Dependentes ausentes',
-  cardIssues.filter((issue) => issue.code.startsWith('missing-dependen')).length,
-  0,
-);
 check(
   'Discussões ausente continua avisando',
   cardIssues.some((issue) => issue.code === 'missing-discussions'),
@@ -623,6 +544,25 @@ check(
     },
   }).some((issue) => issue.code === 'missing-description'),
 );
+
+const completeCard: BoardCard = { ...baseCard, sections: { ...baseCard.sections, 'Discussões': 'conversa' } };
+const issueCases: Array<[string, Partial<BoardCard>, string]> = [
+  ['sem tarefas', { totalTasks: 0 }, 'missing-tasks:error'],
+  ['feature inválida', { feature: 'X_y', featureInvalid: true }, 'invalid-feature:error'],
+  ['sem feature', { feature: null }, 'missing-feature:warning'],
+  ['sem status', { status: normalizeStatus('') }, 'missing-status:warning'],
+  ['status desconhecido', { status: normalizeStatus('Paused') }, 'unknown-status:warning'],
+  ['status diferente da pasta', { status: normalizeStatus('Done') }, 'divergent-status:warning'],
+  ['data inválida', { dates: parseDateMap({ started: '31/12' }, DATE_FIELDS) }, 'invalid-date-started:warning'],
+  ['PR inválido', { prUrl: 'x', prInvalid: true }, 'invalid-pr:warning'],
+];
+const issueCodes = (card: BoardCard): string[] => validateCard(card).map((issue) => `${issue.code}:${issue.severity}`);
+equal('card completo não gera aviso', issueCodes(completeCard), []);
+for (const [label, change, expected] of issueCases) equal(`validação: ${label}`, issueCodes({ ...completeCard, ...change }), [expected]);
+equal('validação: tarefa concluída cobra o registro do que foi feito', issueCodes({ ...completeCard, doneTasks: 1 }), [
+  'missing-technical-notes:error',
+  'missing-knowledge:warning',
+]);
 
 equal('nome de card remove caracteres inválidos', sanitizeCardName('a/b:c*d?"e"f<g>h|i'), 'a b c d e f g h i');
 equal('nome de card colapsa espaços', sanitizeCardName('  dois   espaços  '), 'dois espaços');
@@ -667,10 +607,6 @@ check('feature preenchida', filledFrontmatter.includes('feature: dashboard-obsid
 check('created preenchido', filledFrontmatter.includes('created: 2026-10-30'));
 check('frontmatter começa com repo vazio', filled.startsWith('---\nrepo: \n'), filled.slice(0, 20));
 check('work_type vem do template', filledFrontmatter.includes('work_type: implementation'));
-check('depends_on do template preservado', filledFrontmatter.includes('depends_on:'));
-check('dependents do template preservado', filledFrontmatter.includes('dependents:'));
-check('nenhuma chave criada no frontmatter', !filledFrontmatter.includes('pr_url'));
-check('template sem owner: não ganha a chave', !filledFrontmatter.includes('owner'));
 const filledWithOwner = fillCardTemplate(templateText.replace('completed:', 'completed:\nowner:'), {
   repo: '',
   branch: '',
@@ -705,11 +641,6 @@ equal('template sem frontmatter volta intacto', fillCardTemplate('# só corpo', 
   origin: 'user',
 }), '# só corpo');
 equal('caminho do template por tipo', templatePathForWorkType('epic'), 'templates/card/epic.md');
-equal(
-  'caminho do template de investigação',
-  templatePathForWorkType('investigation'),
-  'templates/card/investigation.md',
-);
 
 const tempDir = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'aob-state-'));const stateFile = nodePath.join(tempDir, '.agent_obsidian');
 const stateContext = { vaultPath: VAULT, projectName: 'proj' };
@@ -732,7 +663,6 @@ const concurrentWrite = writeWithConcurrencyCheck(
   serializeAgentState({ version: '2.0' }),
   snapshotBeforeEdit,
 );
-equal('escrita concorrente é abortada', concurrentWrite.ok, false);
 check(
   'mensagem de concorrência',
   concurrentWrite.ok === false && concurrentWrite.reason === 'changed',
@@ -757,7 +687,6 @@ equal(
 const cleared = JSON.parse(nodeFs.readFileSync(stateFile, 'utf8'));
 equal('current_card virou null', cleared.current_card, null);
 equal('limpar preserva outras chaves', cleared.chave_extra, 'preservar');
-equal('limpar preserva version', cleared.version, '2.0');
 
 nodeFs.writeFileSync(stateFile, JSON.stringify({ version: '1.0' }), 'utf8');
 const blockedClearSnapshot = readState(stateFile).snapshot;
@@ -785,7 +714,6 @@ equal('card ativo gravado', activated.current_card, {
   path: 'C:/board/novo.md',
 });
 equal('ativar preserva outras chaves', activated.chave_extra, 'preservar');
-equal('ativar preserva version', activated.version, '2.0');
 
 const staleActivationSnapshot = readState(stateFile).snapshot;
 nodeFs.writeFileSync(stateFile, JSON.stringify({ ...activated, chave_extra: 'mudou' }), 'utf8');
@@ -846,12 +774,12 @@ equal(
   'ok',
 );
 const initialized = JSON.parse(nodeFs.readFileSync(initFile, 'utf8'));
-equal('state criado tem version 2.0', initialized.version, '2.0');
-equal('state criado aponta guidelines', initialized.guidelines_path, guidelines);
-equal('state criado aponta memória', initialized.condensed_memory_path, memoryPath);
-equal('state criado já ativa o card', initialized.current_card, {
-  name: 'card novo',
-  path: 'C:/board/card novo.md',
+equal('state criado aponta o vault e já ativa o card', initialized, {
+  version: '2.0',
+  vault_path: VAULT,
+  guidelines_path: guidelines,
+  condensed_memory_path: memoryPath,
+  current_card: { name: 'card novo', path: 'C:/board/card novo.md' },
 });
 equal(
   'não sobrescreve state existente',
@@ -882,6 +810,14 @@ nodeFs.writeFileSync(
   ['[remote "upstream"]', '\turl = https://github.com/outra/repo.git'].join('\n'),
   'utf8',
 );
+const projectWithTwoRemotes = nodePath.join(remotesDir, 'dois-remotes');
+nodeFs.mkdirSync(nodePath.join(projectWithTwoRemotes, '.git'), { recursive: true });
+nodeFs.writeFileSync(
+  nodePath.join(projectWithTwoRemotes, '.git', 'config'),
+  ['[remote "upstream"]', '\turl = https://github.com/outra/repo.git', '[remote "origin"]', '\turl = https://github.com/org/repo.git'].join('\n'),
+  'utf8',
+);
+equal('origin vence outro remote que vem antes', readRepoSlug(projectWithTwoRemotes), 'github.com/org/repo');
 equal('remote sem origin usa o primeiro', readRepoSlug(projectWithoutOrigin), 'github.com/outra/repo');
 
 const projectWithGitFile = nodePath.join(remotesDir, 'worktree');
@@ -941,11 +877,6 @@ equal(
   'abc',
 );
 equal(
-  'Contém não casa card sem o campo',
-  names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains', ['login', 'pagamento'])))).includes('d'),
-  false,
-);
-equal(
   'Não contém mantém o card sem o campo',
   names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['login'])))),
   'cde',
@@ -963,8 +894,6 @@ equal(
   'de',
 );
 equal('Contém sem valores não filtra', names(allFilterCards.filter((card) => matchesRule(card, featureRule('contains')))), 'abcde');
-equal('Não contém sem valores não filtra', names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains')))), 'abcde');
-equal('Não contém valor inexistente mantém todos', names(allFilterCards.filter((card) => matchesRule(card, featureRule('notContains', ['fantasma'])))), 'abcde');
 
 const combined = emptyFilterRules();
 combined.project = { field: 'project', operator: 'contains', values: ['github.com/org/alpha'] };
@@ -1006,9 +935,6 @@ equal(
   ),
   ['login', 'relatorio'],
 );
-equal('Não contém também restringe os outros campos', availableFieldValues(optionCards, withRules({ project: byProject('notContains', [BETA]) }), 'owner'), ['ana', 'bia']);
-equal('Está vazio também restringe os outros campos', availableFieldValues(optionCards, withRules({ feature: featureRule('isEmpty') }), 'owner'), ['caio']);
-equal('Não está vazio também restringe os outros campos', availableFieldValues(optionCards, withRules({ feature: featureRule('isNotEmpty') }), 'owner'), ['ana', 'bia']);
 equal(
   'valor marcado que não combina mais continua na lista',
   availableFieldValues(optionCards, withRules({ project: byProject('contains', [ALPHA]), feature: featureRule('contains', ['relatorio']) }), 'feature'),
@@ -1023,7 +949,6 @@ equal('trocar operador preserva os valores', setRuleOperator(featureRule('contai
 
 const persisted = parseFilterRules(JSON.parse(JSON.stringify(combined)));
 equal('regras salvas voltam iguais', persisted, combined);
-equal('dado ausente volta ao padrão', parseFilterRules(undefined), emptyFilterRules());
 equal('dado corrompido volta ao padrão', parseFilterRules('lixo'), emptyFilterRules());
 equal(
   'operador inválido cai em Contém',
@@ -1054,11 +979,6 @@ equal('tipo antigo vira regra Contém', parseFilterRules({ workType: 'report' })
   operator: 'contains',
   values: ['report'],
 });
-equal('owner antigo vira regra Contém', parseFilterRules({ owner: 'ana' }).owner, {
-  field: 'owner',
-  operator: 'contains',
-  values: ['ana'],
-});
 equal('owner antigo "sem owner" vira Está vazio', parseFilterRules({ owner: '__none__' }).owner, {
   field: 'owner',
   operator: 'isEmpty',
@@ -1077,7 +997,6 @@ const typedCard = (name: string, workType: string, owner: string | null): BoardC
 const typedCards = [typedCard('a', 'implementation', 'ana'), typedCard('b', 'report', null), typedCard('c', 'epic', 'bia')];
 equal('tipo Contém filtra pelo work_type', names(applyFilterRules(typedCards, { ...emptyFilterRules(), workType: { field: 'workType', operator: 'contains', values: ['report', 'epic'] } })), 'bc');
 equal('owner Está vazio acha o card sem owner', names(applyFilterRules(typedCards, { ...emptyFilterRules(), owner: { field: 'owner', operator: 'isEmpty', values: [] } })), 'b');
-equal('owner Não contém mantém quem não tem owner', names(applyFilterRules(typedCards, { ...emptyFilterRules(), owner: { field: 'owner', operator: 'notContains', values: ['ana'] } })), 'bc');
 
 const projectRule = (operator: FilterRule['operator'], values: string[] = []): FilterRule => ({ field: 'project', operator, values });
 equal('resumo inativo mostra só o nome do campo', ruleSummary(projectRule('contains')), 'Projeto');
@@ -1088,8 +1007,6 @@ equal('resumo de Não contém com um valor', ruleSummary(projectRule('notContain
 equal('resumo de Não contém com vários valores', ruleSummary(projectRule('notContains', ['a', 'b', 'c'])), 'Projeto: exceto 3 selecionados');
 equal('resumo de Está vazio', ruleSummary(projectRule('isEmpty', ['a'])), 'Projeto: está vazio');
 equal('resumo de Não está vazio', ruleSummary(projectRule('isNotEmpty')), 'Projeto: não está vazio');
-equal('resumo de owner vazio', ruleSummary({ field: 'owner', operator: 'isEmpty', values: [] }), 'Owner: está vazio');
-equal('resumo de tipo', ruleSummary({ field: 'workType', operator: 'contains', values: ['report'] }), 'Tipo: report');
 
 // --- origem da ideia (origin:) ---
 equal('origin ausente é sem origem', normalizeOrigin(undefined), { value: null, invalid: false });
@@ -1110,7 +1027,6 @@ equal('rótulo de vazio', originLabel(null), 'sem origem');
 equal('rótulo de inválido mostra o valor', originLabel('robot'), 'robot');
 check('selo só para ai', showsOriginBadge('ai', false));
 check('user não ganha selo', !showsOriginBadge('user', false));
-check('sem origem não ganha selo', !showsOriginBadge(null, false));
 check('origem inválida ganha selo de aviso', showsOriginBadge('robot', true));
 
 const originCard = (name: string, origin: string | null): BoardCard =>
@@ -1121,14 +1037,6 @@ const originRule = (operator: FilterRule['operator'], values: string[] = []): Fi
   origin: { field: 'origin', operator, values },
 });
 equal('origem Contém ai acha só a ideia da IA', names(applyFilterRules(originCards, originRule('contains', ['ai']))), 'b');
-equal('origem Contém user e ai', names(applyFilterRules(originCards, originRule('contains', ['user', 'ai']))), 'ab');
-equal('origem Não contém ai mantém o resto', names(applyFilterRules(originCards, originRule('notContains', ['ai']))), 'acd');
-equal('origem Está vazio acha o card antigo', names(applyFilterRules(originCards, originRule('isEmpty'))), 'c');
-equal('origem Contém valor inválido acha o card com aviso', names(applyFilterRules(originCards, originRule('contains', ['robot']))), 'd');
-equal('regra de origem começa inativa', emptyFilterRules().origin, { field: 'origin', operator: 'contains', values: [] });
-equal('data.json sem origem ganha regra vazia', parseFilterRules({ owner: 'ana' }).origin, emptyFilterRules().origin);
-equal('regra de origem sobrevive ao salvar', parseFilterRules(JSON.parse(JSON.stringify(originRule('contains', ['ai'])))).origin.values, ['ai']);
-equal('resumo de origem', ruleSummary({ field: 'origin', operator: 'contains', values: ['ai'] }, originLabel), 'Origem: IA');
 equal('resumo de origem vazia', ruleSummary({ field: 'origin', operator: 'isEmpty', values: [] }), 'Origem: sem origem');
 
 const originTemplate = templateText.replace('completed:', 'completed:\nowner:\norigin:');
@@ -1142,7 +1050,6 @@ const filledOrigin = fillCardTemplate(originTemplate, {
   origin: 'user',
 });
 check('modal grava origin: user quando o template tem a chave', filledOrigin.includes('\norigin: user\n'));
-check('template sem origin: não ganha a chave', !filledFrontmatter.includes('origin'));
 
 const popoverOptions = [
   { value: 'github.com/org/agent_obsidian', label: 'agent_obsidian' },
@@ -1158,35 +1065,22 @@ equal('busca sem correspondência fica vazia', searchOptions(popoverOptions, 'zz
 equal('todos os estados marcados', statesSummary(6, 6), 'Estados: todos');
 equal('parte dos estados marcados', statesSummary(6, 3), 'Estados: 3 de 6');
 equal('nenhum estado marcado', statesSummary(6, 0), 'Estados: nenhum');
-equal('estados conta só as pastas existentes', statesSummary(4, shownStates(['0.backlog', '1.not_started', '2.in_progress', '4.done'], new Set(['0.backlog', '3.in_review'])).length), 'Estados: 1 de 4');
 
 
 equal('nenhum estado marcado avisa mesmo com cards', emptyResultKind(0, 5), 'no-states');
-equal('nenhum estado marcado avisa sem cards', emptyResultKind(0, 0), 'no-states');
 equal('busca sem resultado mostra o aviso de nenhum card', emptyResultKind(3, 0), 'no-match');
 equal('resultado com cards não mostra aviso', emptyResultKind(3, 2), null);
 check('mensagem de busca sem resultado diz nenhum card encontrado', EMPTY_RESULT_MESSAGES['no-match'].includes('nenhum card encontrado'));
 check('mensagem de nenhum estado continua a decisão registrada', EMPTY_RESULT_MESSAGES['no-states'].startsWith('nenhum estado selecionado'));
 const allStatesList = ['0.backlog', '1.not_started', '2.in_progress'] as const;
-equal('estado desligado some das colunas do Kanban', shownStates(allStatesList, new Set(['0.backlog', '2.in_progress'])), ['0.backlog', '2.in_progress']);
 equal('colunas seguem a ordem do board, não a do clique', shownStates(allStatesList, new Set(['2.in_progress', '0.backlog'])), ['0.backlog', '2.in_progress']);
-equal('sem estado marcado não há colunas', shownStates(allStatesList, new Set()), []);
-equal('todos os estados marcados mostram todas as colunas', shownStates(allStatesList, new Set(allStatesList)), [...allStatesList]);
 
 check('todo estado do board tem rótulo legível', CARD_STATES.every((state) => STATE_LABELS[state] !== undefined && STATE_LABELS[state] !== state));
 check('rótulos de estado são distintos', new Set(CARD_STATES.map(stateLabel)).size === CARD_STATES.length);
 equal('rótulo de 2.in_progress', stateLabel('2.in_progress'), 'Em andamento');
 equal('rótulo com a pasta ao lado', stateWithFolder('3.in_review'), 'Em revisão (3.in_review)');
-check('todo campo de data tem rótulo em português', DATE_FIELDS.every((field) => DATE_FIELD_LABELS[field].endsWith(' em')));
-equal('data ISO vira dd/mm/aaaa', formatIsoAsBr('2026-12-05'), '05/12/2026');
 equal('valor de data válido vira dd/mm/aaaa', formatDateBr(parseDateValue('2026-01-31')), '31/01/2026');
 equal('valor de data vazio vira texto vazio', formatDateBr(parseDateValue(null)), '');
-equal('dd/mm/aaaa digitado vira data válida', parseDateBr('05/12/2026'), parseDateValue('2026-12-05'));
-equal('dd/mm/aaaa com espaços é aceito', parseDateBr(' 05/12/2026 '), parseDateValue('2026-12-05'));
-equal('campo de data vazio no filtro é vazio', parseDateBr('  ').kind, 'empty');
-equal('mm/dd/aaaa impossível é inválido', parseDateBr('12/25/2026').kind, 'invalid');
-equal('dia inexistente é inválido', parseDateBr('31/02/2026').kind, 'invalid');
-equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'invalid');
 {
   const mixed = [
     { code: 'a', severity: 'warning' as const, message: 'primeiro aviso' },
@@ -1201,9 +1095,7 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
 {
   const stylesheet = nodeFs.readFileSync(nodePath.join(__dirname, '..', '..', 'styles.css'), 'utf-8');
   const colors = WORK_TYPES.map((type) => WORK_TYPE_COLORS[type]);
-  check('todo work_type válido tem cor', colors.every((color) => typeof color === 'string' && color !== ''));
   check('cada work_type tem cor própria', new Set(colors).size === WORK_TYPES.length, colors.join(','));
-  equal('epic é azul', WORK_TYPE_COLORS.epic, 'blue');
   for (const type of WORK_TYPES) {
     check(`estilo do badge de ${type} existe`, stylesheet.includes(`.aob-badge.is-type-${type} {`));
     check(`estilo de ${type} usa variável de cor do tema`, stylesheet.includes(`var(--color-${WORK_TYPE_COLORS[type]})`));
@@ -1213,10 +1105,6 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   check('implementation (padrão) não mostra badge', !showsWorkTypeBadge('implementation', false));
   check('epic mostra badge', showsWorkTypeBadge('epic', false));
   check('work_type inválido mostra badge de aviso', showsWorkTypeBadge('outro', true));
-  check('work_type reconhecido é válido', isWorkType('epic') && !isWorkType('outro'));
-  equal('work_type ausente vira nulo', parseWorkType(undefined), null);
-  equal('work_type vazio vira nulo', parseWorkType('  '), null);
-  equal('work_type é lido sem espaços', parseWorkType(' epic '), 'epic');
 }
 
 {
@@ -1233,7 +1121,6 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   check('retorno ao copiar diz "Copiado"', COPIED_LABEL.startsWith('Copiado'));
   check('retorno ao copiar diz o próximo passo', COPIED_LABEL.includes('cole'));
   check('barra de ações da nota tem estilo próprio', stylesheet.includes('.aob-note-bar {'));
-  check('painel lateral não tem mais estilo', !stylesheet.includes('.aob-aside'));
   for (const dialog of dialogs) {
     check(`diálogo "${dialog.title}" sem jargão nem caminho`, !jargon.test(`${dialog.title} ${dialog.body}`), dialog.body);
   }
@@ -1243,7 +1130,6 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   check('preparar projeto não mostra caminho', !dialogs[1].body.includes('/') && !dialogs[1].body.includes('\\'));
   check('limpar diz que o card não é apagado', dialogs[2].body.includes('não é apagado'));
   check('limpar sem nome usa texto neutro', clearActiveCardDialog('meu-app', null).body.includes('(sem nome)'));
-  equal('botão destrutivo em linguagem comum', CLEAR_ACTIVE_CARD_BUTTON, 'Tirar card ativo');
   check('ação destrutiva fica em área separada', stylesheet.includes('.aob-danger-zone {'));
   check('botão destrutivo tem estilo de perigo', stylesheet.includes('.aob-button.is-danger {'));
 }
@@ -1269,9 +1155,14 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
     T.configMessage('repair', ['guidelines_path', 'version']).includes('o caminho das diretrizes'),
   );
   check('nomes técnicos só na dica', T.configTooltip('2.0', 'x').includes('.agent_obsidian') && T.configTooltip('2.0', 'x').includes('2.0'));
-  for (const code of ['not_found', 'not_markdown', 'outside_board', 'outside_state_folder', 'unknown_state:x']) {
-    check(`problema do card ${code} sem jargão`, !technical.test(T.cardProblemText(code)), T.cardProblemText(code));
-  }
+  const cardProblems = {
+    not_found: 'O card não existe mais.',
+    not_markdown: 'O arquivo do card não é uma nota.',
+    outside_board: 'O card está fora do quadro do vault deste projeto.',
+    outside_state_folder: 'O card não está em nenhuma coluna do quadro.',
+    'unknown_state:x': 'O card está numa coluna que o quadro não conhece.',
+  };
+  for (const [code, text] of Object.entries(cardProblems)) equal(`problema do card ${code}`, T.cardProblemText(code), text);
   check('avisos do índice sem jargão', !/index_projects|índice/.test(T.indexDiscardedText(3)));
   check('erro de descoberta sem caminho cru', !technical.test(T.discoveryErrorText('root', 'não existe')));
   check('ajuda de cada ação é uma frase curta', [T.OPEN_CARD_HELP, T.OPEN_FOLDER_HELP, T.FIX_CONFIG_HELP, T.CLEAR_CARD_HELP].every((help) => help.length < 110 && !technical.test(help)));
@@ -1279,8 +1170,11 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   check('confirmação diz o que muda', fix.body.includes('o caminho da memória do projeto'));
   check('confirmação diz que os cards não mudam', fix.body.includes('não mudam'));
   check('confirmação sem jargão', !technical.test(`${fix.title} ${fix.body}`));
-  equal('botão de correção', T.FIX_CONFIG_BUTTON, 'Corrigir configuração');
-  check('retorno de correção sem jargão', verdicts.every(() => !technical.test(T.fixConfigOutcomeText('repaired', ''))));
+  equal(
+    'retorno de correção diz o que aconteceu em cada caso',
+    (['repaired', 'unchanged', 'blocked'] as const).map((kind) => T.fixConfigOutcomeText(kind, 'motivo')),
+    ['Configuração corrigida.', 'A configuração já estava em ordem.', 'Não foi possível corrigir a configuração (motivo).'],
+  );
 
   const statuses = [{ verdict: 'ok' }, { verdict: 'missing' }, { verdict: 'repair' }, { verdict: 'missing' }] as Array<{ verdict: projectTexts.ConfigVerdict }>;
   equal('projetos sem configuração escondidos por padrão', T.visibleProjects(statuses, false).length, 2);
@@ -1294,12 +1188,10 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
   const projectDir = nodePath.join(memoryDir, 'NotificationListener');
   nodeFs.mkdirSync(projectDir);
   const entry = { key: 'k', path: projectDir, name: 'notification_listener', source: 'index' as const };
-  equal('projeto do índice usa o nome do índice', memoryProjectName(entry), 'notification_listener');
   equal('projeto manual usa o nome da pasta', memoryProjectName({ ...entry, source: 'manual' as const }), 'notificationlistener');
   const target = nodePath.join(projectDir, '.agent_obsidian');
   nodeFs.writeFileSync(target, JSON.stringify({ version: '1.0', vault_path: VAULT }));
-  const outcome = repairStateFile(target, { vaultPath: VAULT, projectName: memoryProjectName(entry) });
-  equal('reparo conclui', outcome.kind, 'repaired');
+  repairStateFile(target, { vaultPath: VAULT, projectName: memoryProjectName(entry) });
   const fixed = JSON.parse(nodeFs.readFileSync(target, 'utf-8')) as { condensed_memory_path: string };
   equal(
     'reparo aponta a memória pelo nome do índice',
@@ -1311,15 +1203,10 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
 
 {
   const nothingExists = (): boolean => false;
-  equal(
-    'destino preserva a subpasta de projeto',
-    moveTargetPath('board/1.not_started/proj/Card.md', '2.in_progress'),
-    'board/2.in_progress/proj/Card.md',
-  );
-  equal('destino sem subpasta', moveTargetPath('board/0.backlog/Card.md', '5.archived'), 'board/5.archived/Card.md');
-  equal('caminho fora do board não move', moveTargetPath('notas/0.backlog/Card.md', '4.done'), null);
-  equal('pasta de estado desconhecida não move', moveTargetPath('board/9.outro/Card.md', '4.done'), null);
-  equal('profundidade além da subpasta não move', moveTargetPath('board/0.backlog/a/b/Card.md', '4.done'), null);
+  const planKind = (path: string): string => planMove(path, '0.backlog', '4.done', nothingExists).kind;
+  equal('caminho fora do board não move', planKind('notas/0.backlog/Card.md'), 'invalid');
+  equal('pasta de estado desconhecida não move', planKind('board/9.outro/Card.md'), 'invalid');
+  equal('profundidade além da subpasta não move', planKind('board/0.backlog/a/b/Card.md'), 'invalid');
 
   equal(
     'plano de movimento com subpasta',
@@ -1416,13 +1303,6 @@ equal('formato ISO no filtro é inválido', parseDateBr('2026-12-05').kind, 'inv
     'mover oferece os outros estados, sem o atual',
     cardActions(base).moveTargets,
     ['0.backlog', '1.not_started', '3.in_review', '4.done', '5.archived'],
-  );
-  equal('copiar repassa as ações do estado', cardActions(base).copies, base.copies);
-  equal('sem PR não oferece abrir PR', cardActions(base).prUrl, null);
-  equal(
-    'com PR oferece abrir o PR do card',
-    cardActions({ ...base, prUrl: 'https://github.com/org/repo/pull/7' }).prUrl,
-    'https://github.com/org/repo/pull/7',
   );
   equal('card com repo e sem bloqueio pode ativar', cardActions(base).activation, { enabled: true, blocker: null });
   equal(

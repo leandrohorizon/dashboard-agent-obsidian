@@ -7,8 +7,6 @@ const STATUS_TO_STATE: Record<string, CardState> = {
   done: '4.done',
 };
 
-export const KNOWN_STATUSES = ['Not Started', 'In Progress', 'In Review', 'Done'] as const;
-
 function classify(value: string): StatusInfo {
   const known = STATUS_TO_STATE[value.toLowerCase()];
   return { value, kind: known ? 'ok' : 'unknown' };
