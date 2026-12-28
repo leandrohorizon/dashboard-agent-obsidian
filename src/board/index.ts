@@ -1,28 +1,23 @@
-import { Platform, TFile, TFolder, type App } from 'obsidian';
+import { TFile, TFolder, type App } from 'obsidian';
 import {
   CARD_STATES,
   DATE_FIELDS,
   type BoardCard,
-  type CardRef,
   type CardState,
   type SectionMap,
 } from '../shared/types';
-import { CANONICAL_SECTIONS, countTasks, extractLinks, extractSection } from '../shared/text';
+import { CANONICAL_SECTIONS, countTasks, extractSection } from '../shared/text';
 import { parseDateMap } from '../shared/dates';
 import { normalizeStatus } from '../shared/status';
 import { normalizeFeature } from '../shared/features';
 import { normalizeRepo } from '../shared/repo';
 import { normalizeOrigin, normalizeWorkType, resolveOwner } from '../shared/cardMeta';
-import { parseCardRefs } from '../shared/cardRefs';
 
 export const BOARD_FOLDER = 'board';
 
 export interface BoardScan {
   cards: BoardCard[];
-  byBasename: Map<string, CardRef[]>;
   existingStates: CardState[];
-  vaultFileNames: Set<string>;
-  attachmentsFolder: string;
 }
 
 function collectCardFiles(folder: TFolder): TFile[] {
@@ -39,13 +34,6 @@ function collectCardFiles(folder: TFolder): TFile[] {
   }
 
   return files;
-}
-
-function readVersion(attachmentFolderConfig: unknown): string {
-  if (typeof attachmentFolderConfig === 'string' && attachmentFolderConfig.trim() !== '') {
-    return attachmentFolderConfig.trim().replace(/\/+$/, '');
-  }
-  return 'resources';
 }
 
 function validHttpUrl(value: string): boolean {
@@ -71,9 +59,6 @@ async function buildCard(app: App, file: TFile, state: CardState): Promise<Board
   const prRaw = typeof frontmatter?.pr_url === 'string' ? frontmatter.pr_url.trim() : '';
   const prValid = prRaw !== '' && validHttpUrl(prRaw);
 
-  const declaredDependencies = parseCardRefs(frontmatter?.depends_on);
-  const declaredDependents = parseCardRefs(frontmatter?.dependents);
-
   return {
     path: file.path,
     basename: file.basename,
@@ -96,12 +81,6 @@ async function buildCard(app: App, file: TFile, state: CardState): Promise<Board
     prUrl: prRaw === '' ? null : prRaw,
     prInvalid: prRaw !== '' && !prValid,
     sections,
-    dependencies:
-      declaredDependencies.length > 0
-        ? declaredDependencies
-        : extractLinks(sections['Dependências']),
-    dependents:
-      declaredDependents.length > 0 ? declaredDependents : extractLinks(sections['Dependentes']),
   };
 }
 
@@ -119,29 +98,7 @@ export async function scanBoard(app: App): Promise<BoardScan> {
     }
   }
 
-  const byBasename = new Map<string, CardRef[]>();
-  for (const card of cards) {
-    const key = card.basename.toLowerCase();
-    const list = byBasename.get(key) ?? [];
-    list.push({ basename: card.basename, state: card.state, path: card.path });
-    byBasename.set(key, list);
-  }
-
-  const vaultFileNames = new Set(app.vault.getFiles().map((file) => file.name.toLowerCase()));
-
-  return {
-    cards,
-    byBasename,
-    existingStates,
-    vaultFileNames,
-    attachmentsFolder: readVersion(getAttachmentFolder(app)),
-  };
-}
-
-function getAttachmentFolder(app: App): unknown {
-  if (!Platform.isDesktopApp) return null;
-  const vault = app.vault as unknown as { getConfig?: (key: string) => unknown };
-  return vault.getConfig?.('attachmentFolderPath') ?? null;
+  return { cards, existingStates };
 }
 
 export function cardByPath(scan: BoardScan, path: string): BoardCard | undefined {

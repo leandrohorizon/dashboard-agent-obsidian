@@ -49,12 +49,4 @@ export interface BoardCard {
   prUrl: string | null;
   prInvalid: boolean;
   sections: SectionMap;
-  dependencies: string[];
-  dependents: string[];
-}
-
-export interface CardRef {
-  basename: string;
-  state: CardState;
-  path: string;
 }

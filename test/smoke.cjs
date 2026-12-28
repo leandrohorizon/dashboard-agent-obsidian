@@ -412,7 +412,6 @@ const vault = {
     },
   },
   getAbstractFileByPath: (relativePath) => vaultData.byPath.get(relativePath) ?? vaultData.folders.get(relativePath) ?? null,
-  getFiles: () => [...vaultData.byPath.values()],
   cachedRead: async (file) => {
     const text = readContent(file.path);
     if (text !== null) return text;
@@ -430,7 +429,6 @@ const vault = {
       '',
     ].join('\n');
   },
-  getConfig: (key) => (key === 'attachmentFolderPath' ? 'resources' : null),
   on: (event, handler) => {
     const handlers = vaultHandlers.get(event) ?? [];
     handlers.push(handler);
@@ -1115,12 +1113,13 @@ async function checkWritingActions(view) {
     button?.click();
     await pause();
   };
-  const clickInProject = async (projectName, label) => {
-    notices.length = 0;
-    const row = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].find(
+  const projectRow = (projectName) =>
+    [...view.contentEl.querySelectorAll('.aob-table tbody tr')].find(
       (candidate) => candidate.querySelector('.aob-card-title').textContent === projectName,
     );
-    [...row.querySelectorAll('button')].find((button) => button.textContent === label).click();
+  const clickInProject = async (projectName, label) => {
+    notices.length = 0;
+    [...projectRow(projectName).querySelectorAll('button')].find((button) => button.textContent === label).click();
     await pause();
   };
 
@@ -1230,6 +1229,15 @@ async function checkWritingActions(view) {
     fs.writeFileSync(renamedState, JSON.stringify({ ...readJson(renamedState), current_card: { name: 'fora', path: outside } }));
     await view.refresh();
     check('card ativo fora do quadro é apontado no painel', view.contentEl.textContent.includes('O card está fora do quadro'));
+
+    const supportedState = fs.readFileSync(renamedState, 'utf8');
+    fs.writeFileSync(renamedState, JSON.stringify({ ...JSON.parse(supportedState), version: '2.5' }));
+    await view.refresh();
+    const newerRow = projectRow('my_app');
+    check('configuração de versão mais nova é explicada', newerRow.textContent.includes('versão mais nova'), newerRow.textContent);
+    check('configuração de versão mais nova não oferece correção', !newerRow.textContent.includes('Corrigir configuração'));
+    fs.writeFileSync(renamedState, supportedState);
+    await view.refresh();
     openTab('Kanban');
   }
 

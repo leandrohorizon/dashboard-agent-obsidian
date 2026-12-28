@@ -26,10 +26,6 @@ function splitLines(content: string): ScannedLine[] {
   return lines;
 }
 
-function stripInlineCode(text: string): string {
-  return text.replace(/`[^`]*`/g, '');
-}
-
 export function extractSection(content: string, heading: string): string | null {
   const lines = splitLines(content);
   const target = heading.trim().toLowerCase();
@@ -100,21 +96,4 @@ export function countTasks(section: string | null | undefined): {
   }
 
   return { pending, done, total: pending + done };
-}
-
-export function extractLinks(section: string | null | undefined): string[] {
-  if (!section) return [];
-
-  const links: string[] = [];
-  for (const line of splitLines(section)) {
-    if (line.inFence) continue;
-    const text = stripInlineCode(line.text);
-    const pattern = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text)) !== null) {
-      const value = match[1].trim();
-      if (value !== '') links.push(value);
-    }
-  }
-  return links;
 }

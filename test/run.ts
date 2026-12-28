@@ -1,5 +1,5 @@
 import * as nodePath from 'path';
-import { countTasks, extractLinks, extractSection, isEmptySection } from '../src/shared/text';
+import { countTasks, extractSection, isEmptySection } from '../src/shared/text';
 import { formatDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
 import { STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
 import {
@@ -61,7 +61,6 @@ import {
 } from '../src/shared/filters';
 import { WORK_TYPES } from '../src/shared/cardTemplate';
 import { WORK_TYPE_COLORS, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
-import { parseCardRefs } from '../src/shared/cardRefs';
 import { applyMoveFrontmatter, flowCommand, isFlowState, planMove } from '../src/shared/cardMove';
 import { cardActions, isCardNotePath, taskProgressLabel, type CardActionsInput } from '../src/shared/cardActions';
 import * as nodeFs from 'fs';
@@ -109,13 +108,6 @@ const CARD = [
   '- [x] fechada',
   '  - [ ] aninhada aberta',
   '',
-  '### Dependências',
-  '- [[card-a]] — dependência',
-  '- `[[nome-do-card]]` no código inline',
-  '',
-  '### Dependentes',
-  '- [[card-b|apelido]]',
-  '',
 ].join('\n');
 
 check('seção para no próximo heading', !(extractSection(CARD, 'Descrição') ?? '').includes('- [ ] aberta'));
@@ -124,8 +116,6 @@ equal('tarefas contadas só na seção', countTasks(extractSection(CARD, 'Tarefa
   done: 1,
   total: 3,
 });
-equal('links ignoram código inline', extractLinks(extractSection(CARD, 'Dependências')), ['card-a']);
-equal('link com apelido usa o alvo', extractLinks(extractSection(CARD, 'Dependentes')), ['card-b']);
 equal('seção ausente retorna null', extractSection(CARD, 'Discussões'), null);
 check('seção com só blockquote é vazia', isEmptySection('> instrução\n'));
 check('seção com texto não é vazia', !isEmptySection('algo'));
@@ -294,15 +284,6 @@ check(
   ),
 );
 
-equal('propriedade depends_on com wikilink', parseCardRefs('[[card-a]]'), ['card-a']);
-equal('propriedade depends_on em lista', parseCardRefs(['[[card-a]]', '[[card-b]]']), ['card-a', 'card-b']);
-equal('propriedade com alias', parseCardRefs('[[card-a|apelido]]'), ['card-a']);
-equal('propriedade sem wikilink', parseCardRefs('card-a'), ['card-a']);
-equal('propriedade vazia', parseCardRefs(''), []);
-equal('propriedade nula', parseCardRefs(null), []);
-equal('propriedade com separador por vírgula', parseCardRefs('card-a, card-b'), ['card-a', 'card-b']);
-equal('propriedade deduplica', parseCardRefs(['[[a]]', 'a']), ['a']);
-equal('propriedade ignora entradas vazias', parseCardRefs(['', null, 'b']), ['b']);
 
 const prActions = validateActions([
   { id: 'start-card', label: 'iniciar', states: ['1.not_started'], text: 'c' },
@@ -350,11 +331,17 @@ if (repaired.kind === 'repair') {
   equal('conduct_path removido', 'conduct_path' in repaired.data, false);
 }
 
-const future = evaluateAgentState(
-  JSON.stringify({ ...JSON.parse(STATE_OK), version: '3.0' }),
-  { vaultPath: VAULT, projectName: 'proj' },
-);
-equal('versão futura bloqueia', future.kind === 'blocked' ? future.code : future.kind, 'future-version');
+function verdictForVersion(version: unknown): string {
+  const state = JSON.stringify({ ...JSON.parse(STATE_OK), version });
+  const verdict = evaluateAgentState(state, { vaultPath: VAULT, projectName: 'proj' });
+  return verdict.kind === 'blocked' ? verdict.code : verdict.kind;
+}
+for (const version of ['2.0.1', '2.1', 2.5, '2.10', '3.0']) {
+  equal(`versão ${version} é mais nova e bloqueia`, verdictForVersion(version), 'future-version');
+}
+for (const version of ['1.0', '1.9', '', undefined]) {
+  equal(`versão ${version} continua reparável`, verdictForVersion(version), 'repair');
+}
 
 const broken = evaluateAgentState('{ "version": "2.0", ', { vaultPath: VAULT, projectName: 'proj' });
 equal('json truncado bloqueia', broken.kind === 'blocked' ? broken.code : broken.kind, 'invalid-json');
@@ -504,8 +491,6 @@ const baseCard: BoardCard = {
   prUrl: null,
   prInvalid: false,
   sections: { 'Descrição': 'texto', 'Tarefas': '- [ ] a' },
-  dependencies: [],
-  dependents: [],
 };
 
 const cardIssues = validateCard(baseCard);
@@ -753,13 +738,18 @@ equal(
   '1.0',
 );
 
-nodeFs.writeFileSync(stateFile, JSON.stringify({ version: '3.0' }), 'utf8');
-equal('reparo bloqueado em versão futura', repairStateFile(stateFile, stateContext).kind, 'blocked');
+const newerState = JSON.stringify({ version: '2.5', current_card: { name: 'x', path: 'C:/board/x.md' } });
+nodeFs.writeFileSync(stateFile, newerState, 'utf8');
+const newerSnapshot = readState(stateFile).snapshot;
+if (newerSnapshot === null) throw new Error('state de versão mais nova não foi lido');
+equal('reparo bloqueado em versão mais nova', repairStateFile(stateFile, stateContext).kind, 'blocked');
+equal('limpeza bloqueada em versão mais nova', clearCurrentCard(stateFile, newerSnapshot, stateContext).kind, 'blocked');
 equal(
-  'arquivo de versão futura fica intocado',
-  JSON.parse(nodeFs.readFileSync(stateFile, 'utf8')).version,
-  '3.0',
+  'ativação bloqueada em versão mais nova',
+  activateCurrentCard(stateFile, newerSnapshot, stateContext, { name: 'y', path: 'C:/board/y.md' }).kind,
+  'blocked',
 );
+equal('arquivo de versão mais nova fica intocado', nodeFs.readFileSync(stateFile, 'utf8'), newerState);
 
 nodeFs.rmSync(tempDir, { recursive: true, force: true });
 

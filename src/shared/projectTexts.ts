@@ -38,9 +38,10 @@ export function describeChange(change: string): string {
   return CHANGE_LABELS[change] ?? 'um campo da configuração';
 }
 
-export function configMessage(verdict: ConfigVerdict, changes: string[]): string {
+export function configMessage(verdict: ConfigVerdict, changes: string[], isNewerVersion = false): string {
   if (verdict === 'ok') return 'A configuração está em ordem.';
   if (verdict === 'missing') return 'Este projeto ainda não foi preparado para o agente.';
+  if (isNewerVersion) return 'A configuração é de uma versão mais nova do fluxo. Atualize o plugin para usar este projeto.';
   if (verdict === 'blocked') return 'Não foi possível ler a configuração deste projeto.';
   const parts = [...new Set(changes.map(describeChange))];
   return parts.length === 0
