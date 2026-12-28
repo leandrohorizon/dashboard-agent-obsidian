@@ -604,9 +604,28 @@ async function main() {
   const copyItems = (menu) => menu.items.filter((item) => item.title.startsWith('Copiar para colar no agente — '));
   const itemTitled = (menu, pattern) => menu.items.find((item) => pattern.test(item.title));
 
+  const boardArea = () => view.contentEl.querySelector('.aob-main');
+  const selectedTitles = () =>
+    [...view.contentEl.querySelectorAll('.aob-card.is-selected .aob-card-title')].map((title) => title.textContent).join();
+  const revealed = [];
+  window.Element.prototype.scrollIntoView = function (options) {
+    revealed.push({ title: this.querySelector('.aob-card-title')?.textContent, block: options?.block, noteOpen: opened.length });
+  };
+
   const firstTitle = CARDS.home.title;
+  const areaBeforeClick = boardArea();
+  areaBeforeClick.scrollTop = 120;
+  areaBeforeClick.scrollLeft = 30;
+  const openedBeforeClick = opened.length;
   tileTitled(firstTitle).click();
   await tick();
+  check('clicar no card não redesenha o board', boardArea() === areaBeforeClick);
+  equal('clicar no card mantém a rolagem', `${boardArea().scrollTop},${boardArea().scrollLeft}`, '120,30');
+  equal(
+    'card clicado continua visível depois que a nota abre',
+    JSON.stringify(revealed),
+    JSON.stringify([{ title: firstTitle, block: 'nearest', noteOpen: openedBeforeClick + 1 }]),
+  );
   equal('clicar no card divide a tela uma vez', splits, 1);
   const besideLeaf = openLeaves.find((candidate) => candidate.openedPath?.endsWith(`/${firstTitle}.md`));
   check('a nota do card abre na aba dividida', besideLeaf !== undefined && besideLeaf !== leaf, JSON.stringify(opened));
@@ -618,11 +637,34 @@ async function main() {
   otherTile.click();
   await tick();
   equal('segundo clique reaproveita a mesma aba', splits, 1);
+  equal('destaque passa para o segundo card', selectedTitles(), otherTile.querySelector('.aob-card-title').textContent);
   check('segundo card abre na aba já dividida', besideLeaf?.openedPath?.endsWith(`/${otherTile.querySelector('.aob-card-title').textContent}.md`) === true, besideLeaf?.openedPath);
   besideLeaf?.detach();
   tileTitled(firstTitle).click();
   await tick();
   equal('aba fechada pelo usuário é recriada no próximo clique', splits, 2);
+
+  const areaBeforeRefresh = boardArea();
+  areaBeforeRefresh.scrollTop = 80;
+  areaBeforeRefresh.scrollLeft = 20;
+  const refreshing = view.refresh();
+  check('board continua na tela enquanto atualiza', boardArea() === areaBeforeRefresh);
+  await refreshing;
+  check('atualizar redesenha o board', boardArea() !== areaBeforeRefresh);
+  equal('atualizar mantém a rolagem', `${boardArea().scrollTop},${boardArea().scrollLeft}`, '80,20');
+  equal('atualizar mantém o destaque', selectedTitles(), firstTitle);
+  const openTabNamed = (label) =>
+    [...view.contentEl.querySelectorAll('.aob-tab')].find((button) => button.textContent === label).click();
+  openTabNamed('Lista');
+  equal('trocar de aba começa do início', boardArea().scrollTop, 0);
+  const listArea = boardArea();
+  listArea.scrollTop = 60;
+  const listRow = listArea.querySelector('.aob-table tbody tr:not(.is-selected)');
+  listRow.click();
+  await tick();
+  check('clicar na lista não redesenha a tela', boardArea() === listArea && listArea.scrollTop === 60);
+  check('clicar na lista destaca só a linha clicada', listRow.classList.contains('is-selected') && listArea.querySelectorAll('tr.is-selected').length === 1);
+  openTabNamed('Kanban');
 
   const menusBefore = menus.length;
   const contextEvent = new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
@@ -839,6 +881,10 @@ async function main() {
   };
 
   const sortSelect = selectFor('Ordenar por');
+  check(
+    'botão de inverter a ordem fica junto de Ordenar por',
+    sortSelect.closest('.aob-field').querySelector('.aob-sort-direction') !== null,
+  );
   check('filtro de ordenação existe', sortSelect !== null);
   sortSelect.value = 'title';
   sortSelect.dispatchEvent(new window.Event('change'));

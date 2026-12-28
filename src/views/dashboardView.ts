@@ -171,6 +171,12 @@ interface ProjectStatus {
   isNewerVersion?: boolean;
 }
 
+interface ScrollSnapshot {
+  mode: string | null;
+  top: number;
+  left: number;
+}
+
 interface ProjectCandidate {
   path: string;
   name: string;
@@ -226,7 +232,6 @@ export class DashboardView extends ItemView {
   private openFilter: FilterKey | null = null;
   private popoverEl: HTMLElement | null = null;
   private popoverQuery = '';
-  private pendingFocus: FocusSnapshot | null = null;
   private readonly filterButtons = new Map<FilterKey, HTMLElement>();
   private filterStates = new Set<CardState>(CARD_STATES);
   private filterText = '';
@@ -301,7 +306,7 @@ export class DashboardView extends ItemView {
 
     this.loading = true;
     this.fatalError = null;
-    this.render();
+    if (this.scan === null) this.render();
 
     try {
       this.scan = await scanBoard(this.app);
@@ -419,22 +424,23 @@ export class DashboardView extends ItemView {
   private render(): void {
     this.cancelTextFilter();
     const root = this.contentEl;
-    const focus = captureFocus(root) ?? this.pendingFocus;
-    this.pendingFocus = null;
+    const focus = captureFocus(root);
+    const scroll = captureScroll(root);
     this.popoverEl = null;
     if (this.mode === 'projects' || this.fatalError !== null) this.openFilter = null;
     root.empty();
     try {
       this.renderContent(root);
     } finally {
-      if (!restoreFocus(root, focus) && this.loading) this.pendingFocus = focus;
+      restoreFocus(root, focus);
+      restoreScroll(root, scroll);
     }
   }
 
   private renderContent(root: HTMLElement): void {
     this.renderHeader(root);
 
-    if (this.loading) {
+    if (this.loading && this.scan === null) {
       root.createDiv({ cls: 'aob-empty', text: 'Lendo o board e os projetos…' });
       return;
     }
@@ -445,7 +451,7 @@ export class DashboardView extends ItemView {
     if (this.scan === null) return;
 
     const body = root.createDiv({ cls: 'aob-body' });
-    const main = body.createDiv({ cls: 'aob-main' });
+    const main = body.createDiv({ cls: 'aob-main', attr: { 'data-mode': this.mode } });
 
     if (this.mode === 'projects') {
       this.renderProjects(main);
@@ -534,7 +540,7 @@ export class DashboardView extends ItemView {
       this.renderBodyOnly();
     });
 
-    this.renderSelect(bar, 'Ordenar por', (Object.keys(SORT_LABELS) as SortField[]).map((field) => ({
+    const sortField = this.renderSelect(bar, 'Ordenar por', (Object.keys(SORT_LABELS) as SortField[]).map((field) => ({
       value: field,
       label: SORT_LABELS[field],
     })), this.sortField, (value) => {
@@ -542,7 +548,7 @@ export class DashboardView extends ItemView {
       this.renderBodyOnly();
     });
 
-    const direction = bar.createEl('button', {
+    const direction = sortField.createEl('button', {
       cls: 'aob-button aob-sort-direction',
       text: this.sortDirection === 'desc' ? '↓' : '↑',
       attr: { 'aria-label': 'Inverter a ordem' },
@@ -562,13 +568,14 @@ export class DashboardView extends ItemView {
     options: Array<{ value: string; label: string }>,
     current: string,
     onChange: (value: string) => void,
-  ): void {
+  ): HTMLElement {
     const wrapper = parent.createDiv({ cls: 'aob-field' });
     wrapper.createSpan({ cls: 'aob-field-label', text: label });
     const select = wrapper.createEl('select', { cls: 'aob-select' });
     for (const option of options) select.createEl('option', { value: option.value, text: option.label });
     select.value = current;
     select.addEventListener('change', () => onChange(select.value));
+    return wrapper;
   }
 
   private updateFilterButtons(): void {
@@ -947,7 +954,7 @@ export class DashboardView extends ItemView {
   }
 
   private renderCardTile(parent: HTMLElement, card: BoardCard): void {
-    const tile = parent.createDiv({ cls: 'aob-card' });
+    const tile = parent.createDiv({ cls: 'aob-card', attr: { 'data-card-path': card.path } });
     if (card.path === this.selectedPath) tile.addClass('is-selected');
     if (this.isActiveCard(card)) tile.addClass('is-active');
 
@@ -974,8 +981,23 @@ export class DashboardView extends ItemView {
 
   private async selectAndOpen(card: BoardCard): Promise<void> {
     this.selectedPath = card.path;
-    this.render();
+    this.highlightSelected();
     await this.openCardBeside(card.path);
+    this.selectedElement()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  private cardElements(): HTMLElement[] {
+    return Array.from(this.contentEl.querySelectorAll<HTMLElement>('[data-card-path]'));
+  }
+
+  private highlightSelected(): void {
+    for (const element of this.cardElements()) {
+      element.toggleClass('is-selected', element.getAttribute('data-card-path') === this.selectedPath);
+    }
+  }
+
+  private selectedElement(): HTMLElement | undefined {
+    return this.cardElements().find((element) => element.getAttribute('data-card-path') === this.selectedPath);
   }
 
   private makeDraggable(tile: HTMLElement, card: BoardCard): void {
@@ -1031,7 +1053,7 @@ export class DashboardView extends ItemView {
 
     const body = table.createEl('tbody');
     for (const card of cards) {
-      const row = body.createEl('tr');
+      const row = body.createEl('tr', { attr: { 'data-card-path': card.path } });
       if (card.path === this.selectedPath) row.addClass('is-selected');
       if (this.isActiveCard(card)) row.addClass('is-active');
       const titleCell = row.createEl('td');
@@ -1818,13 +1840,25 @@ function captureFocus(root: HTMLElement): FocusSnapshot | null {
   return { key, start: active.selectionStart, end: active.selectionEnd };
 }
 
-function restoreFocus(root: HTMLElement, snapshot: FocusSnapshot | null): boolean {
-  if (snapshot === null) return false;
+function restoreFocus(root: HTMLElement, snapshot: FocusSnapshot | null): void {
+  if (snapshot === null) return;
   const input = root.querySelector(`input[data-focus-key="${snapshot.key}"]`);
-  if (!(input instanceof HTMLInputElement)) return false;
+  if (!(input instanceof HTMLInputElement)) return;
   input.focus();
   if (snapshot.start !== null && snapshot.end !== null) input.setSelectionRange(snapshot.start, snapshot.end);
-  return true;
+}
+
+function captureScroll(root: HTMLElement): ScrollSnapshot | null {
+  const main = root.querySelector('.aob-main');
+  if (main === null) return null;
+  return { mode: main.getAttribute('data-mode'), top: main.scrollTop, left: main.scrollLeft };
+}
+
+function restoreScroll(root: HTMLElement, snapshot: ScrollSnapshot | null): void {
+  const main = root.querySelector('.aob-main');
+  if (snapshot === null || main === null || main.getAttribute('data-mode') !== snapshot.mode) return;
+  main.scrollTop = snapshot.top;
+  main.scrollLeft = snapshot.left;
 }
 
 function isoFromTime(time: number): string {
