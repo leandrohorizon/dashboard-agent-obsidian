@@ -16,7 +16,6 @@ import { normalizeOrigin, normalizeWorkType, resolveOwner } from '../shared/card
 import { parseCardRefs } from '../shared/cardRefs';
 
 export const BOARD_FOLDER = 'board';
-export const FEATURES_FOLDER = 'condensed memory/features';
 
 export interface BoardScan {
   cards: BoardCard[];
@@ -147,15 +146,4 @@ function getAttachmentFolder(app: App): unknown {
 
 export function cardByPath(scan: BoardScan, path: string): BoardCard | undefined {
   return scan.cards.find((card) => card.path === path);
-}
-
-export function dependentsOf(scan: BoardScan, card: BoardCard): BoardCard[] {
-  const key = card.basename.toLowerCase();
-  const declared = new Set(card.dependents.map((name) => name.toLowerCase()));
-
-  return scan.cards.filter((candidate) => {
-    if (candidate.path === card.path) return false;
-    if (declared.has(candidate.basename.toLowerCase())) return true;
-    return candidate.dependencies.some((name) => name.toLowerCase() === key);
-  });
 }

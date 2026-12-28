@@ -1791,9 +1791,14 @@ export class DashboardView extends ItemView {
       origin: 'user',
     });
 
-    const created = await this.app.vault.create(targetPath, content);
+    try {
+      const created = await this.app.vault.create(targetPath, content);
+      this.selectedPath = created.path;
+    } catch (error) {
+      new Notice(`Não foi possível criar "${name}": ${describeError(error)}`, 8000);
+      return;
+    }
     new Notice(`Card criado em ${state}.`);
-    this.selectedPath = created.path;
     await this.refresh();
   }
 }

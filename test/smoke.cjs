@@ -125,6 +125,8 @@ class TFolder extends TAbstractFile {
 }
 
 const notices = [];
+const savedSettings = [];
+const openModals = [];
 const opened = [];
 const openLeaves = [];
 const rootSplit = { kind: 'root' };
@@ -238,7 +240,9 @@ class Plugin {
   async loadData() {
     return null;
   }
-  async saveData() {}
+  async saveData(data) {
+    savedSettings.push(JSON.parse(JSON.stringify(data)));
+  }
 }
 
 class PluginSettingTab {
@@ -287,8 +291,14 @@ class Modal {
     this.titleEl = document.createElement('div');
     this.contentEl = document.createElement('div');
   }
-  open() {}
-  close() {}
+  open() {
+    openModals.push(this);
+    this.onOpen();
+  }
+  close() {
+    openModals.splice(openModals.indexOf(this), 1);
+    this.onClose();
+  }
 }
 
 const fakeObsidian = {
@@ -337,7 +347,7 @@ function buildVault() {
     }
   };
 
-  for (const root of ['board', 'condensed memory', 'resources']) {
+  for (const root of ['board', 'condensed memory', 'resources', 'templates']) {
     const absolute = path.join(VAULT, root);
     if (fs.existsSync(absolute)) walk(absolute, root);
   }
@@ -428,8 +438,45 @@ const vault = {
     return { event };
   },
   offref: () => {},
+  createFolder: async (relativePath) => {
+    fs.mkdirSync(path.join(VAULT, ...relativePath.split('/')), { recursive: true });
+    vaultData.folders.set(relativePath, new TFolder(relativePath));
+  },
+  create: async (relativePath, content) => {
+    fs.writeFileSync(path.join(VAULT, ...relativePath.split('/')), content, { flag: 'wx' });
+    const file = new TFile(relativePath, { mtime: Date.now(), ctime: 0, size: content.length, type: 'file' });
+    linkFile(file);
+    return file;
+  },
   emit: (event, payload) => {
     for (const handler of vaultHandlers.get(event) ?? []) handler(payload);
+  },
+};
+
+function parentFolder(relativePath) {
+  return vaultData.folders.get(relativePath.slice(0, relativePath.lastIndexOf('/')));
+}
+
+function linkFile(file) {
+  vaultData.byPath.set(file.path, file);
+  parentFolder(file.path).children.push(file);
+}
+
+const fileManager = {
+  renameFile: async (file, targetPath) => {
+    fs.renameSync(path.join(VAULT, ...file.path.split('/')), path.join(VAULT, ...targetPath.split('/')));
+    const source = parentFolder(file.path);
+    source.children = source.children.filter((child) => child !== file);
+    vaultData.byPath.delete(file.path);
+    file.path = targetPath;
+    linkFile(file);
+  },
+  processFrontMatter: async (file, change) => {
+    const absolute = path.join(VAULT, ...file.path.split('/'));
+    const [, block, body] = /^---\n([\s\S]*?)\n---([\s\S]*)$/.exec(fs.readFileSync(absolute, 'utf8'));
+    const frontmatter = yaml.load(block) ?? {};
+    change(frontmatter);
+    fs.writeFileSync(absolute, `---\n${yaml.dump(frontmatter).trimEnd()}\n---${body}`);
   },
 };
 
@@ -447,6 +494,7 @@ function parseFrontmatter(relativePath) {
 
 const app = {
   vault,
+  fileManager,
   metadataCache: { getFileCache: (file) => ({ frontmatter: parseFrontmatter(file.path) }) },
   workspace: {
     rootSplit,
@@ -682,6 +730,10 @@ async function main() {
   equal('edição no meio do texto mantém o cursor', searchInput.selectionStart, 2);
   check('edição no meio do texto mantém o foco', document.activeElement === searchInput);
   equal('texto editado é aplicado ao filtro', rowCount(), 0);
+
+  typeSearch(searchInput, 'conciliação');
+  await flushSearch();
+  equal('busca também encontra pela descrição', view.contentEl.querySelector('.aob-table tbody td')?.firstChild.textContent, CARDS.active.title);
 
   typeSearch(searchInput, searchWord);
   await flushSearch();
@@ -998,6 +1050,7 @@ async function main() {
   const tilesBeforeOrigin = view.contentEl.querySelectorAll('.aob-card').length;
   setChecked(boxFor('origin', 'ai'), true);
   equal('botão de origem resume o valor', filterButton('origin').textContent, 'Origem: IA');
+  equal('mudar um filtro salva as settings', savedSettings.at(-1)?.filters.origin.values.join(), 'ai');
   const aiTiles = view.contentEl.querySelectorAll('.aob-card').length;
   check('filtrar por origem IA reduz o kanban', aiTiles < tilesBeforeOrigin, JSON.stringify([aiTiles, tilesBeforeOrigin]));
   check(
@@ -1022,6 +1075,8 @@ async function main() {
   checkActivation('ativar habilitado quando o projeto tem state e a pasta não casa com o repo', CARDS.renamedProject);
   checkActivation('ativar habilitado por fallback quando a pasta ainda não tem state', CARDS.statelessProject);
 
+  await checkWritingActions(view);
+
   const total = passed + failures.length;
   if (failures.length > 0) {
     console.error(`\n${failures.length} de ${total} verificações falharam:\n`);
@@ -1029,6 +1084,181 @@ async function main() {
     process.exit(1);
   }
   console.log(`\n${passed}/${total} verificações passaram.`);
+}
+
+async function checkWritingActions(view) {
+  const vaultState = path.join(VAULT, '.agent_obsidian');
+  const renamedState = path.join(fixture.renamedProjectPath, '.agent_obsidian');
+  const statelessState = path.join(fixture.statelessProjectPath, '.agent_obsidian');
+  const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const currentCard = (file) => readJson(file).current_card;
+  const absolute = (relativePath) => path.join(VAULT, ...relativePath.split('/'));
+  const onDisk = (relativePath) => fs.existsSync(absolute(relativePath));
+  const inState = (card, state) => `board/${state}/${card.title}.md`;
+  const pause = () => new Promise((resolve) => realSetTimeout(resolve, 40));
+  const noticed = (text) => notices.some((notice) => String(notice).includes(text));
+
+  const openTab = (label) => [...view.contentEl.querySelectorAll('.aob-tab')].find((tab) => tab.textContent === label).click();
+  const chooseInMenu = async (card, label) => {
+    notices.length = 0;
+    const tile = [...view.contentEl.querySelectorAll('.aob-card')].find(
+      (candidate) => candidate.querySelector('.aob-card-title').textContent === card.title,
+    );
+    tile.querySelector('.aob-card-menu').click();
+    menus.at(-1).items.find((item) => item.title === label).callback();
+    await pause();
+  };
+  const answer = async (label) => {
+    const buttons = [...(openModals.at(-1)?.contentEl.querySelectorAll('button') ?? [])];
+    const button = buttons.find((candidate) => candidate.textContent === label);
+    check(`o diálogo aberto oferece "${label}"`, button !== undefined, buttons.map((candidate) => candidate.textContent).join());
+    button?.click();
+    await pause();
+  };
+  const clickInProject = async (projectName, label) => {
+    notices.length = 0;
+    const row = [...view.contentEl.querySelectorAll('.aob-table tbody tr')].find(
+      (candidate) => candidate.querySelector('.aob-card-title').textContent === projectName,
+    );
+    [...row.querySelectorAll('button')].find((button) => button.textContent === label).click();
+    await pause();
+  };
+
+  await checkMoves();
+  await checkActivations();
+  await checkProjectActions();
+  await checkCardCreation();
+
+  async function checkMoves() {
+    const waiting = CARDS.statelessProject;
+    await chooseInMenu(waiting, 'Em andamento');
+    await answer('Cancelar');
+    check('cancelar o aviso não move o card', onDisk(cardPath(waiting)));
+    await chooseInMenu(waiting, 'Em andamento');
+    openModals.at(-1).close();
+    await pause();
+    check('fechar o aviso não move o card', onDisk(cardPath(waiting)));
+    await chooseInMenu(waiting, 'Em andamento');
+    await answer('Copiar o comando');
+    equal('copiar o comando no lugar de mover', clipboard.at(-1), `/start-card "${absolute(cardPath(waiting)).replace(/\\/g, '/')}"`);
+    check('copiar o comando não move o card', onDisk(cardPath(waiting)));
+
+    const active = CARDS.active;
+    const reviewed = inState(active, '3.in_review');
+    await chooseInMenu(active, 'Em revisão');
+    await answer('Mover mesmo assim');
+    check('confirmar move o arquivo', onDisk(reviewed) && !onDisk(cardPath(active)));
+    const frontmatter = parseFrontmatter(reviewed);
+    equal('mover atualiza o status', JSON.stringify(frontmatter.status), '["In Review"]');
+    check('mover grava a data de revisão', frontmatter.reviewed !== undefined);
+    equal('mover atualiza o caminho do card ativo', currentCard(vaultState).path, absolute(reviewed));
+
+    const { renameFile, processFrontMatter } = fileManager;
+    fileManager.renameFile = async () => {
+      throw new Error('arquivo em uso');
+    };
+    await chooseInMenu(active, 'Backlog');
+    fileManager.renameFile = renameFile;
+    check('falha ao mover é avisada', noticed('Não foi possível mover'), notices.join());
+    equal('falha ao mover não muda o status', JSON.stringify(parseFrontmatter(reviewed).status), '["In Review"]');
+    equal('falha ao mover mantém o caminho do card ativo', currentCard(vaultState).path, absolute(reviewed));
+
+    fileManager.processFrontMatter = async () => {
+      throw new Error('arquivo em uso');
+    };
+    await chooseInMenu(active, 'Backlog');
+    fileManager.processFrontMatter = processFrontMatter;
+    check('falha ao gravar o status é avisada', noticed('o status do card não foi atualizado'), notices.join());
+    equal('falha no status ainda atualiza o caminho do card ativo', currentCard(vaultState).path, absolute(inState(active, '0.backlog')));
+
+    const stateBefore = fs.readFileSync(vaultState, 'utf8');
+    fs.writeFileSync(vaultState, '{ quebrado');
+    await chooseInMenu(active, 'Não iniciado');
+    check('falha ao atualizar o projeto é avisada', noticed('ficou com o caminho antigo'), notices.join());
+    fs.writeFileSync(vaultState, stateBefore.replace('0.backlog', '1.not_started'));
+    await view.refresh();
+
+    const done = CARDS.done;
+    const archived = inState(done, '5.archived');
+    linkFile(new TFile(archived, { mtime: 0, ctime: 0, size: 1, type: 'file' }));
+    await chooseInMenu(done, 'Arquivado');
+    check('nome repetido no destino é avisado', noticed('já existe um card'), notices.join());
+    check('nome repetido no destino não move', onDisk(cardPath(done)));
+    vaultData.byPath.delete(archived);
+    parentFolder(archived).children = parentFolder(archived).children.filter((child) => child.path !== archived);
+  }
+
+  async function checkActivations() {
+    const { renamedProject, statelessProject, done, active } = CARDS;
+    await chooseInMenu(renamedProject, 'Ativar neste projeto');
+    equal('ativar em projeto livre grava o card sem perguntar', currentCard(renamedState)?.name, renamedProject.title);
+
+    await chooseInMenu(done, 'Ativar neste projeto');
+    await answer('Cancelar');
+    equal('cancelar a troca mantém o card ativo', currentCard(vaultState).name, active.title);
+    await chooseInMenu(done, 'Ativar neste projeto');
+    await answer('Trocar card');
+    equal('confirmar a troca grava o card novo', currentCard(vaultState).path, absolute(cardPath(done)));
+
+    await chooseInMenu(statelessProject, 'Ativar neste projeto');
+    await answer('Cancelar');
+    check('cancelar o preparo não cria a configuração', !fs.existsSync(statelessState));
+    await chooseInMenu(statelessProject, 'Ativar neste projeto');
+    await answer('Preparar e ativar');
+    equal('confirmar o preparo cria a configuração com o card', currentCard(statelessState).name, statelessProject.title);
+  }
+
+  async function checkProjectActions() {
+    openTab('Projetos');
+    await clickInProject('my_vault', 'Corrigir configuração');
+    await answer('Cancelar');
+    check('cancelar a correção não muda a configuração', readJson(vaultState).guidelines_path === undefined);
+    await clickInProject('my_vault', 'Corrigir configuração');
+    await answer('Corrigir configuração');
+    equal('confirmar a correção grava o caminho das diretrizes', readJson(vaultState).guidelines_path, path.join(VAULT, 'guidelines'));
+    equal('corrigir mantém o card ativo', currentCard(vaultState).name, CARDS.done.title);
+
+    await clickInProject('my_vault', 'Tirar card ativo');
+    await answer('Cancelar');
+    equal('cancelar mantém o card ativo', currentCard(vaultState).name, CARDS.done.title);
+    await clickInProject('my_vault', 'Tirar card ativo');
+    await answer('Tirar card ativo');
+    equal('confirmar tira o card ativo', currentCard(vaultState), null);
+
+    const outside = path.join(fixture.renamedProjectPath, 'fora.md');
+    fs.writeFileSync(outside, 'nota');
+    fs.writeFileSync(renamedState, JSON.stringify({ ...readJson(renamedState), current_card: { name: 'fora', path: outside } }));
+    await view.refresh();
+    check('card ativo fora do quadro é apontado no painel', view.contentEl.textContent.includes('O card está fora do quadro'));
+    openTab('Kanban');
+  }
+
+  async function checkCardCreation() {
+    const createCard = async (title) => {
+      notices.length = 0;
+      view.contentEl.querySelector('.aob-button[aria-label="Novo card"]').click();
+      const input = openModals.at(-1).contentEl.querySelector('input');
+      input.value = title;
+      input.dispatchEvent(new window.Event('input'));
+      await answer('Criar');
+    };
+    const createdPath = 'board/1.not_started/Zeta novo.md';
+    await createCard('Zeta: novo');
+    check('criar card grava o arquivo na pasta escolhida', onDisk(createdPath));
+    equal('card criado segue o template', parseFrontmatter(createdPath)?.work_type, 'implementation');
+
+    fs.writeFileSync(absolute(createdPath), 'conteúdo do usuário');
+    await createCard('Zeta novo');
+    check('nome repetido ao criar é avisado', noticed('Já existe um arquivo'), notices.join());
+    const { create } = vault;
+    vault.create = async () => {
+      throw new Error('disco cheio');
+    };
+    await createCard('Eta novo');
+    vault.create = create;
+    check('falha ao criar o card é avisada', noticed('Não foi possível criar "Eta novo": disco cheio'), notices.join());
+    equal('nome repetido ao criar não sobrescreve', fs.readFileSync(absolute(createdPath), 'utf8'), 'conteúdo do usuário');
+  }
 }
 
 main().catch((error) => {

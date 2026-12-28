@@ -185,20 +185,13 @@ export function initializeStateFile(
     current_card: { name: card.name, path: card.path },
   };
 
-  try {
-    fs.writeFileSync(absolutePath, serializeAgentState(data), {
-      encoding: 'utf8',
-      flag: 'wx',
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      return {
-        kind: 'blocked',
-        message: 'o `.agent_obsidian` apareceu desde a varredura; atualize e tente de novo',
-        changes: [],
-      };
-    }
-    return { kind: 'blocked', message: `falha ao criar: ${describeError(error)}`, changes: [] };
+  const write = writeWithConcurrencyCheck(absolutePath, serializeAgentState(data), null);
+  if (!write.ok) {
+    const message =
+      write.reason === 'changed'
+        ? 'o `.agent_obsidian` apareceu desde a varredura; atualize e tente de novo'
+        : write.message;
+    return { kind: 'blocked', message, changes: [] };
   }
 
   return { kind: 'ok', message: `\`.agent_obsidian\` criado e card ativo: ${card.name}`, changes: ['current_card'] };

@@ -32,11 +32,6 @@ export function pullRequestLabel(prUrl: string): string {
   return match === null ? 'PR' : `${match[1]}#${match[2]}`;
 }
 
-export function isSentinelRepo(raw: string): boolean {
-  if (raw.trim() === '') return false;
-  return normalizeRepo(raw) === null;
-}
-
 export function pickByRepo<T>(
   repo: string,
   items: T[],

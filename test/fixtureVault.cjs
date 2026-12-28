@@ -20,6 +20,7 @@ const CARDS = {
     state: HOME_STATE,
     title: 'Gama resumo',
     fields: { status: 'In Progress', repo: VAULT_REPO, owner: 'bia', feature: 'pagamento', origin: 'user', work_type: 'report' },
+    description: 'fala de conciliação',
   },
   statelessProject: {
     state: '1.not_started',
@@ -41,6 +42,7 @@ function createFixtureVault() {
 
   for (const state of STATES) fs.mkdirSync(path.join(vaultPath, 'board', state), { recursive: true });
   for (const card of Object.values(CARDS)) writeCard(vaultPath, card);
+  writeCardTemplate(vaultPath);
 
   fs.mkdirSync(renamedProjectPath);
   fs.mkdirSync(statelessProjectPath);
@@ -55,7 +57,12 @@ function createFixtureVault() {
     { name: 'other_app', path: statelessProjectPath, repo: STATELESS_REPO },
   ]);
 
-  return { vaultPath, remove: () => fs.rmSync(workspace, { recursive: true, force: true }) };
+  return {
+    vaultPath,
+    renamedProjectPath,
+    statelessProjectPath,
+    remove: () => fs.rmSync(workspace, { recursive: true, force: true }),
+  };
 }
 
 function writeCard(vaultPath, card) {
@@ -63,9 +70,18 @@ function writeCard(vaultPath, card) {
   const target = path.join(vaultPath, ...cardPath(card).split('/'));
   fs.writeFileSync(
     target,
-    ['---', ...frontmatter, '---', '', '### Descrição', 'texto', '', '### Tarefas', '- [ ] uma tarefa', ''].join('\n'),
+    ['---', ...frontmatter, '---', '', '### Descrição', card.description ?? 'texto', '', '### Tarefas', '- [ ] uma tarefa', ''].join('\n'),
   );
   if (card.modifiedAt !== undefined) fs.utimesSync(target, new Date(card.modifiedAt), new Date(card.modifiedAt));
+}
+
+function writeCardTemplate(vaultPath) {
+  const directory = path.join(vaultPath, 'templates', 'card');
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, 'implementation.md'),
+    ['---', 'work_type: implementation', 'status:', 'feature:', 'created:', '---', '', '### Descrição', ''].join('\n'),
+  );
 }
 
 function writeState(projectPath, vaultPath, currentCard) {
