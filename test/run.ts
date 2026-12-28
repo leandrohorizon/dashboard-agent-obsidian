@@ -1,5 +1,5 @@
 import * as nodePath from 'path';
-import { countTasks, extractLinks, extractSection, isEmptySection } from '../src/shared/text';
+import { countTasks, extractSection, isEmptySection } from '../src/shared/text';
 import { formatDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
 import { STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
 import {
@@ -61,7 +61,6 @@ import {
 } from '../src/shared/filters';
 import { WORK_TYPES } from '../src/shared/cardTemplate';
 import { WORK_TYPE_COLORS, showsWorkTypeBadge, workTypeBadgeClass } from '../src/shared/workTypes';
-import { parseCardRefs } from '../src/shared/cardRefs';
 import { applyMoveFrontmatter, flowCommand, isFlowState, planMove } from '../src/shared/cardMove';
 import { cardActions, isCardNotePath, taskProgressLabel, type CardActionsInput } from '../src/shared/cardActions';
 import * as nodeFs from 'fs';
@@ -109,13 +108,6 @@ const CARD = [
   '- [x] fechada',
   '  - [ ] aninhada aberta',
   '',
-  '### Dependências',
-  '- [[card-a]] — dependência',
-  '- `[[nome-do-card]]` no código inline',
-  '',
-  '### Dependentes',
-  '- [[card-b|apelido]]',
-  '',
 ].join('\n');
 
 check('seção para no próximo heading', !(extractSection(CARD, 'Descrição') ?? '').includes('- [ ] aberta'));
@@ -124,8 +116,6 @@ equal('tarefas contadas só na seção', countTasks(extractSection(CARD, 'Tarefa
   done: 1,
   total: 3,
 });
-equal('links ignoram código inline', extractLinks(extractSection(CARD, 'Dependências')), ['card-a']);
-equal('link com apelido usa o alvo', extractLinks(extractSection(CARD, 'Dependentes')), ['card-b']);
 equal('seção ausente retorna null', extractSection(CARD, 'Discussões'), null);
 check('seção com só blockquote é vazia', isEmptySection('> instrução\n'));
 check('seção com texto não é vazia', !isEmptySection('algo'));
@@ -294,15 +284,6 @@ check(
   ),
 );
 
-equal('propriedade depends_on com wikilink', parseCardRefs('[[card-a]]'), ['card-a']);
-equal('propriedade depends_on em lista', parseCardRefs(['[[card-a]]', '[[card-b]]']), ['card-a', 'card-b']);
-equal('propriedade com alias', parseCardRefs('[[card-a|apelido]]'), ['card-a']);
-equal('propriedade sem wikilink', parseCardRefs('card-a'), ['card-a']);
-equal('propriedade vazia', parseCardRefs(''), []);
-equal('propriedade nula', parseCardRefs(null), []);
-equal('propriedade com separador por vírgula', parseCardRefs('card-a, card-b'), ['card-a', 'card-b']);
-equal('propriedade deduplica', parseCardRefs(['[[a]]', 'a']), ['a']);
-equal('propriedade ignora entradas vazias', parseCardRefs(['', null, 'b']), ['b']);
 
 const prActions = validateActions([
   { id: 'start-card', label: 'iniciar', states: ['1.not_started'], text: 'c' },
@@ -504,8 +485,6 @@ const baseCard: BoardCard = {
   prUrl: null,
   prInvalid: false,
   sections: { 'Descrição': 'texto', 'Tarefas': '- [ ] a' },
-  dependencies: [],
-  dependents: [],
 };
 
 const cardIssues = validateCard(baseCard);

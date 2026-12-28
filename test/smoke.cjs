@@ -412,7 +412,6 @@ const vault = {
     },
   },
   getAbstractFileByPath: (relativePath) => vaultData.byPath.get(relativePath) ?? vaultData.folders.get(relativePath) ?? null,
-  getFiles: () => [...vaultData.byPath.values()],
   cachedRead: async (file) => {
     const text = readContent(file.path);
     if (text !== null) return text;
@@ -430,7 +429,6 @@ const vault = {
       '',
     ].join('\n');
   },
-  getConfig: (key) => (key === 'attachmentFolderPath' ? 'resources' : null),
   on: (event, handler) => {
     const handlers = vaultHandlers.get(event) ?? [];
     handlers.push(handler);
