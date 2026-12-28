@@ -540,7 +540,7 @@ export class DashboardView extends ItemView {
       this.renderBodyOnly();
     });
 
-    this.renderSelect(bar, 'Ordenar por', (Object.keys(SORT_LABELS) as SortField[]).map((field) => ({
+    const sortField = this.renderSelect(bar, 'Ordenar por', (Object.keys(SORT_LABELS) as SortField[]).map((field) => ({
       value: field,
       label: SORT_LABELS[field],
     })), this.sortField, (value) => {
@@ -548,7 +548,7 @@ export class DashboardView extends ItemView {
       this.renderBodyOnly();
     });
 
-    const direction = bar.createEl('button', {
+    const direction = sortField.createEl('button', {
       cls: 'aob-button aob-sort-direction',
       text: this.sortDirection === 'desc' ? '↓' : '↑',
       attr: { 'aria-label': 'Inverter a ordem' },
@@ -568,13 +568,14 @@ export class DashboardView extends ItemView {
     options: Array<{ value: string; label: string }>,
     current: string,
     onChange: (value: string) => void,
-  ): void {
+  ): HTMLElement {
     const wrapper = parent.createDiv({ cls: 'aob-field' });
     wrapper.createSpan({ cls: 'aob-field-label', text: label });
     const select = wrapper.createEl('select', { cls: 'aob-select' });
     for (const option of options) select.createEl('option', { value: option.value, text: option.label });
     select.value = current;
     select.addEventListener('change', () => onChange(select.value));
+    return wrapper;
   }
 
   private updateFilterButtons(): void {

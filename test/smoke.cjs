@@ -881,6 +881,10 @@ async function main() {
   };
 
   const sortSelect = selectFor('Ordenar por');
+  check(
+    'botão de inverter a ordem fica junto de Ordenar por',
+    sortSelect.closest('.aob-field').querySelector('.aob-sort-direction') !== null,
+  );
   check('filtro de ordenação existe', sortSelect !== null);
   sortSelect.value = 'title';
   sortSelect.dispatchEvent(new window.Event('change'));
