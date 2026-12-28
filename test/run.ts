@@ -1,5 +1,6 @@
 import * as nodePath from 'path';
 import { countTasks, extractSection, isEmptySection } from '../src/shared/text';
+import { canScrollColumns, columnScrollTarget } from '../src/shared/columnScroll';
 import { formatDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '../src/shared/dates';
 import { STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
 import {
@@ -352,6 +353,20 @@ equal(
   { name: 'n', path: 'p' },
 );
 equal('current_card nulo', readCurrentCard({ current_card: null }), { name: null, path: null });
+
+{
+  const lefts = [0, 170, 340, 380, 550];
+  equal('próxima coluna a partir do início', columnScrollTarget(lefts, 0, 500, 'next'), 170);
+  equal('próxima coluna a partir do meio de uma coluna', columnScrollTarget(lefts, 200, 500, 'next'), 340);
+  equal('próxima coluna estreita é uma parada', columnScrollTarget(lefts, 340, 500, 'next'), 380);
+  equal('próxima coluna não passa do fim', columnScrollTarget(lefts, 380, 500, 'next'), 500);
+  equal('coluna anterior a partir do fim', columnScrollTarget(lefts, 500, 500, 'previous'), 380);
+  equal('coluna anterior ignora arredondamento', columnScrollTarget(lefts, 170.4, 500, 'previous'), 0);
+  equal('próxima coluna ignora arredondamento', columnScrollTarget(lefts, 169.6, 500, 'next'), 340);
+  equal('início só avança', [canScrollColumns(0, 500, 'previous'), canScrollColumns(0, 500, 'next')], [false, true]);
+  equal('fim só volta', [canScrollColumns(499.6, 500, 'previous'), canScrollColumns(499.6, 500, 'next')], [true, false]);
+  equal('board que cabe não rola', [canScrollColumns(0, 0, 'previous'), canScrollColumns(0, 0, 'next')], [false, false]);
+}
 
 equal('nome do projeto normalizado', normalizeProjectName('C:\\Users\\x\\agent-obsidian'), 'agent_obsidian');
 equal('nome com espaço', normalizeProjectName('/tmp/third hand'), 'third_hand');

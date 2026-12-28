@@ -666,6 +666,41 @@ async function main() {
   check('clicar na lista destaca só a linha clicada', listRow.classList.contains('is-selected') && listArea.querySelectorAll('tr.is-selected').length === 1);
   openTabNamed('Kanban');
 
+  const columnButtons = () =>
+    [...view.contentEl.querySelectorAll('.aob-column-scroll')]
+      .filter((button) => !button.hidden)
+      .map((button) => button.getAttribute('aria-label'))
+      .join();
+  const columnWidth = 170;
+  const scrollableArea = boardArea();
+  scrollableArea.scrollLeft = 0;
+  Object.defineProperty(scrollableArea, 'scrollWidth', { value: 1010 });
+  Object.defineProperty(scrollableArea, 'clientWidth', { value: 700, configurable: true });
+  scrollableArea.scrollTo = ({ left }) => {
+    scrollableArea.scrollLeft = left;
+    scrollableArea.dispatchEvent(new window.Event('scroll'));
+  };
+  [...scrollableArea.querySelectorAll('.aob-column')].forEach((column, index) => {
+    column.getBoundingClientRect = () => ({ left: index * columnWidth - scrollableArea.scrollLeft });
+  });
+  const goToColumn = (label) => view.contentEl.querySelector(`.aob-column-scroll[aria-label="${label}"]`).click();
+  view.onResize();
+  equal('no início só aparece o botão da próxima coluna', columnButtons(), 'Próxima coluna');
+  goToColumn('Próxima coluna');
+  equal('botão leva à próxima coluna', scrollableArea.scrollLeft, columnWidth);
+  equal('no meio aparecem os dois botões', columnButtons(), 'Coluna anterior,Próxima coluna');
+  goToColumn('Próxima coluna');
+  equal('no fim só aparece o botão da coluna anterior', columnButtons(), 'Coluna anterior');
+  goToColumn('Coluna anterior');
+  equal('botão volta à coluna anterior', scrollableArea.scrollLeft, columnWidth);
+  scrollableArea.scrollLeft = 0;
+  Object.defineProperty(scrollableArea, 'clientWidth', { value: 1010 });
+  view.onResize();
+  equal('board que cabe na tela não mostra botões', columnButtons(), '');
+  openTabNamed('Lista');
+  equal('lista não tem botões de coluna', view.contentEl.querySelectorAll('.aob-column-scroll').length, 0);
+  openTabNamed('Kanban');
+
   const menusBefore = menus.length;
   const contextEvent = new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
   tileTitled(firstTitle).dispatchEvent(contextEvent);
