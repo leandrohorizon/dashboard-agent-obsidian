@@ -36,6 +36,17 @@ function versionText(raw: unknown): string {
   return '';
 }
 
+function isNewerThanSupported(version: string): boolean {
+  const parts = version.split('.').map((part) => Number.parseInt(part, 10));
+  const supported = SUPPORTED_VERSION.split('.').map(Number);
+  for (let index = 0; index < Math.max(parts.length, supported.length); index += 1) {
+    const difference = (parts[index] ?? 0) - (supported[index] ?? 0);
+    if (Number.isNaN(difference)) return false;
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
 export function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
@@ -60,15 +71,12 @@ export function evaluateAgentState(text: string, context: StateContext): StateVe
   const data = { ...(parsed as Record<string, unknown>) };
   const storedVersion = versionText(data.version);
 
-  if (storedVersion !== '' && storedVersion !== SUPPORTED_VERSION) {
-    const major = Number.parseInt(storedVersion.split('.')[0] ?? '', 10);
-    if (Number.isFinite(major) && major > 2) {
-      return {
-        kind: 'blocked',
-        code: 'future-version',
-        message: `version ${storedVersion} é mais nova que a suportada (${SUPPORTED_VERSION}); o arquivo não foi tocado.`,
-      };
-    }
+  if (isNewerThanSupported(storedVersion)) {
+    return {
+      kind: 'blocked',
+      code: 'future-version',
+      message: `version ${storedVersion} é mais nova que a suportada (${SUPPORTED_VERSION}); o arquivo não foi tocado.`,
+    };
   }
 
   const changes: string[] = [];

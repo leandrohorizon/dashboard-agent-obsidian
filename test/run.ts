@@ -331,11 +331,17 @@ if (repaired.kind === 'repair') {
   equal('conduct_path removido', 'conduct_path' in repaired.data, false);
 }
 
-const future = evaluateAgentState(
-  JSON.stringify({ ...JSON.parse(STATE_OK), version: '3.0' }),
-  { vaultPath: VAULT, projectName: 'proj' },
-);
-equal('versão futura bloqueia', future.kind === 'blocked' ? future.code : future.kind, 'future-version');
+function verdictForVersion(version: unknown): string {
+  const state = JSON.stringify({ ...JSON.parse(STATE_OK), version });
+  const verdict = evaluateAgentState(state, { vaultPath: VAULT, projectName: 'proj' });
+  return verdict.kind === 'blocked' ? verdict.code : verdict.kind;
+}
+for (const version of ['2.0.1', '2.1', 2.5, '2.10', '3.0']) {
+  equal(`versão ${version} é mais nova e bloqueia`, verdictForVersion(version), 'future-version');
+}
+for (const version of ['1.0', '1.9', '', undefined]) {
+  equal(`versão ${version} continua reparável`, verdictForVersion(version), 'repair');
+}
 
 const broken = evaluateAgentState('{ "version": "2.0", ', { vaultPath: VAULT, projectName: 'proj' });
 equal('json truncado bloqueia', broken.kind === 'blocked' ? broken.code : broken.kind, 'invalid-json');
@@ -732,13 +738,18 @@ equal(
   '1.0',
 );
 
-nodeFs.writeFileSync(stateFile, JSON.stringify({ version: '3.0' }), 'utf8');
-equal('reparo bloqueado em versão futura', repairStateFile(stateFile, stateContext).kind, 'blocked');
+const newerState = JSON.stringify({ version: '2.5', current_card: { name: 'x', path: 'C:/board/x.md' } });
+nodeFs.writeFileSync(stateFile, newerState, 'utf8');
+const newerSnapshot = readState(stateFile).snapshot;
+if (newerSnapshot === null) throw new Error('state de versão mais nova não foi lido');
+equal('reparo bloqueado em versão mais nova', repairStateFile(stateFile, stateContext).kind, 'blocked');
+equal('limpeza bloqueada em versão mais nova', clearCurrentCard(stateFile, newerSnapshot, stateContext).kind, 'blocked');
 equal(
-  'arquivo de versão futura fica intocado',
-  JSON.parse(nodeFs.readFileSync(stateFile, 'utf8')).version,
-  '3.0',
+  'ativação bloqueada em versão mais nova',
+  activateCurrentCard(stateFile, newerSnapshot, stateContext, { name: 'y', path: 'C:/board/y.md' }).kind,
+  'blocked',
 );
+equal('arquivo de versão mais nova fica intocado', nodeFs.readFileSync(stateFile, 'utf8'), newerState);
 
 nodeFs.rmSync(tempDir, { recursive: true, force: true });
 

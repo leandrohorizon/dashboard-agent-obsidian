@@ -168,6 +168,7 @@ interface ProjectStatus {
   declaredVault: string | null;
   snapshot: StateSnapshot | null;
   changes: string[];
+  isNewerVersion?: boolean;
 }
 
 interface ProjectCandidate {
@@ -379,7 +380,7 @@ export class DashboardView extends ItemView {
     if (verdict.kind === 'blocked') {
       return {
         ...blockedStatus(entry, statePath, verdict.message, read.snapshot),
-        verdict: 'blocked',
+        isNewerVersion: verdict.code === 'future-version',
       };
     }
 
@@ -1593,7 +1594,7 @@ export class DashboardView extends ItemView {
       attr: { title: configTooltip(status.version, status.message) },
     });
     if (status.verdict !== 'ok' && status.verdict !== 'missing') {
-      stateCell.createDiv({ cls: 'aob-hint', text: configMessage(status.verdict, status.changes) });
+      stateCell.createDiv({ cls: 'aob-hint', text: configMessage(status.verdict, status.changes, status.isNewerVersion) });
     }
 
     const cardCell = row.createEl('td');
