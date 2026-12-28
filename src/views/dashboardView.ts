@@ -123,6 +123,7 @@ import {
 import { expandHome, isPathInside, normalizeProjectName, resolveProjectKey, toPosix } from '../shared/paths';
 import { pickByRepo, pullRequestLabel, repoLeaf } from '../shared/repo';
 import { evaluateAgentState, readCurrentCard } from '../shared/state';
+import { ColumnScroller } from './columnScroller';
 import {
   activateCurrentCard,
   clearCurrentCard,
@@ -232,6 +233,7 @@ export class DashboardView extends ItemView {
   private openFilter: FilterKey | null = null;
   private popoverEl: HTMLElement | null = null;
   private popoverQuery = '';
+  private columnScroller: ColumnScroller | null = null;
   private readonly filterButtons = new Map<FilterKey, HTMLElement>();
   private filterStates = new Set<CardState>(CARD_STATES);
   private filterText = '';
@@ -279,6 +281,14 @@ export class DashboardView extends ItemView {
       this.refreshHandle = null;
     }
     this.cancelTextFilter();
+  }
+
+  onResize(): void {
+    this.updateColumnButtons();
+  }
+
+  private updateColumnButtons(): void {
+    this.columnScroller?.update();
   }
 
   private registerVaultEvents(): void {
@@ -427,6 +437,7 @@ export class DashboardView extends ItemView {
     const focus = captureFocus(root);
     const scroll = captureScroll(root);
     this.popoverEl = null;
+    this.columnScroller = null;
     if (this.mode === 'projects' || this.fatalError !== null) this.openFilter = null;
     root.empty();
     try {
@@ -434,6 +445,7 @@ export class DashboardView extends ItemView {
     } finally {
       restoreFocus(root, focus);
       restoreScroll(root, scroll);
+      this.updateColumnButtons();
     }
   }
 
@@ -461,8 +473,12 @@ export class DashboardView extends ItemView {
     this.renderFilters(main);
 
     const results = main.createDiv({ cls: 'aob-results' });
-    if (this.mode === 'board') this.renderKanban(results);
-    else this.renderList(results);
+    if (this.mode === 'list') {
+      this.renderList(results);
+      return;
+    }
+    this.renderKanban(results);
+    this.columnScroller = new ColumnScroller(body, main);
   }
 
   private renderHeader(root: HTMLElement): void {
@@ -786,6 +802,7 @@ export class DashboardView extends ItemView {
     results.empty();
     if (this.mode === 'board') this.renderKanban(results);
     else this.renderList(results);
+    this.updateColumnButtons();
   }
 
   private scheduleTextFilter(): void {

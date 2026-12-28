@@ -224,6 +224,7 @@
 }
 
 .aob-body {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
@@ -238,6 +239,43 @@
 
 .aob-results {
   display: contents;
+}
+
+.aob-column-scroll {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 30px;
+  height: 56px;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--text-normal);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  opacity: 0.85;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.aob-column-scroll[hidden] {
+  display: none;
+}
+
+.aob-column-scroll:hover {
+  color: var(--text-accent);
+  border-color: var(--interactive-accent);
+  opacity: 1;
+}
+
+.aob-column-scroll.is-previous {
+  left: 4px;
+}
+
+.aob-column-scroll.is-next {
+  right: 18px;
 }
 
 .aob-kanban {
