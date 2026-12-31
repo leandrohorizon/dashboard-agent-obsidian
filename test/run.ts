@@ -5,6 +5,8 @@ import { formatDateBr, parseDateValue, parseDateMap, sortWithEmptyLast } from '.
 import { STATE_LABELS, issuesHint, stateLabel, stateWithFolder } from '../src/shared/labels';
 import {
   COPIED_LABEL,
+  COPY_PR_LABEL,
+  PR_COPIED_LABEL,
   clearActiveCardDialog,
   copyButtonLabel,
   flowMoveDialog,
@@ -19,7 +21,7 @@ import { fillCardTemplate, sanitizeCardName, templatePathForWorkType } from '../
 import { isDivergent, normalizeStatus } from '../src/shared/status';
 import { normalizeRepo, pickByRepo, pullRequestLabel, repoLeaf } from '../src/shared/repo';
 import { normalizeFeature } from '../src/shared/features';
-import { substitutePlaceholders, validateActions, actionsForCard } from '../src/shared/actions';
+import { substitutePlaceholders, validateActions, actionsForCard, withoutPullRequestCopy } from '../src/shared/actions';
 import {
   evaluateAgentState,
   readCurrentCard,
@@ -301,6 +303,19 @@ equal(
   actionsForCard(prActions, { state: '2.in_progress', hasPr: true }).map((action) => action.id),
   ['work-on-card', 'copy-pr'],
 );
+
+{
+  const saved = validateActions([
+    { id: 'work-on-card', label: 'trabalhar', states: ['2.in_progress'], text: 'a' },
+    { id: 'copy-pr', label: 'nome e link do PR', states: ['2.in_progress'], onlyWithPr: true, text: '{{pr}} -> {{pr_url}}' },
+    { id: 'pr-markdown', label: 'PR em markdown', states: ['2.in_progress'], onlyWithPr: true, text: '[{{pr}}]({{pr_url}})' },
+  ]).actions;
+  equal(
+    'cópia do PR salva nas settings sai dos comandos e as outras ações ficam',
+    withoutPullRequestCopy(saved).map((action) => action.id),
+    ['work-on-card', 'pr-markdown'],
+  );
+}
 
 const VAULT = nodePath.join(nodePath.sep === '\\' ? 'C:\\vault' : '/vault');
 const STATE_OK = JSON.stringify({
@@ -1125,6 +1140,7 @@ equal('valor de data vazio vira texto vazio', formatDateBr(parseDateValue(null))
   check('botão de copiar mantém o nome da ação', copyButtonLabel('Trabalhar').endsWith('Trabalhar'));
   check('retorno ao copiar diz "Copiado"', COPIED_LABEL.startsWith('Copiado'));
   check('retorno ao copiar diz o próximo passo', COPIED_LABEL.includes('cole'));
+  check('cópia do PR não fala em agente', !/agente/i.test(`${COPY_PR_LABEL} ${PR_COPIED_LABEL}`));
   check('barra de ações da nota tem estilo próprio', stylesheet.includes('.aob-note-bar {'));
   for (const dialog of dialogs) {
     check(`diálogo "${dialog.title}" sem jargão nem caminho`, !jargon.test(`${dialog.title} ${dialog.body}`), dialog.body);
@@ -1297,6 +1313,7 @@ equal('valor de data vazio vira texto vazio', formatDateBr(parseDateValue(null))
 
 {
   const base: CardActionsInput = {
+    cardName: 'Card x',
     state: '2.in_progress',
     hasRepo: true,
     activationBlocker: null,
@@ -1314,6 +1331,12 @@ equal('valor de data vazio vira texto vazio', formatDateBr(parseDateValue(null))
     'card com bloqueio mostra ativar desabilitado com o motivo',
     cardActions({ ...base, activationBlocker: 'este card já é o ativo do projeto' }).activation,
     { enabled: false, blocker: 'este card já é o ativo do projeto' },
+  );
+  equal('card sem PR não oferece copiar o PR', cardActions(base).prCopyText, null);
+  equal(
+    'card com PR copia o nome e o link',
+    cardActions({ ...base, prUrl: 'https://github.com/o/r/pull/7' }).prCopyText,
+    'Card x -> https://github.com/o/r/pull/7',
   );
   equal('card sem repo não oferece ativar', cardActions({ ...base, hasRepo: false }).activation, null);
 

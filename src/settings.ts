@@ -36,13 +36,6 @@ export const DEFAULT_ACTIONS_JSON = JSON.stringify(
     { id: 'start-card', label: 'iniciar o card', states: ['1.not_started'], text: '/start-card "{{path}}"' },
     { id: 'work-on-card', label: 'trabalhar no card', states: ['2.in_progress'], text: '/work-on-card "{{path}}"' },
     { id: 'complete-card', label: 'concluir o card', states: ['3.in_review'], text: '/complete-card "{{path}}"' },
-    {
-      id: 'copy-pr',
-      label: 'nome e link do PR',
-      states: ['0.backlog', '1.not_started', '2.in_progress', '3.in_review', '4.done', '5.archived'],
-      onlyWithPr: true,
-      text: '{{pr}} -> {{pr_url}}',
-    },
   ],
   null,
   2,

@@ -6,6 +6,7 @@ export interface CopyChoice {
 }
 
 export interface CardActionsInput {
+  cardName: string;
   state: CardState;
   hasRepo: boolean;
   activationBlocker: string | null;
@@ -23,6 +24,7 @@ export interface CardActions {
   copies: CopyChoice[];
   activation: ActivationChoice | null;
   prUrl: string | null;
+  prCopyText: string | null;
 }
 
 const BOARD_SEGMENT = 'board';
@@ -34,6 +36,7 @@ export function cardActions(input: CardActionsInput): CardActions {
     copies: input.copies,
     activation: input.hasRepo ? { enabled: input.activationBlocker === null, blocker: input.activationBlocker } : null,
     prUrl: input.prUrl,
+    prCopyText: input.prUrl === null ? null : `${input.cardName} -> ${input.prUrl}`,
   };
 }
 
