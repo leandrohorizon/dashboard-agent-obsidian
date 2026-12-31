@@ -105,6 +105,10 @@ Placeholders disponíveis: `{{path}}`, `{{name}}`, `{{link}}`, `{{wikilink}}`,
 `{{pr}}`, `{{pr_url}}`, `{{project}}`, `{{feature}}` e `{{branch}}`.
 `{{project}}` é o `repo:` do card normalizado (`github.com/owner/repo`).
 
+**Copiar nome e link do PR** não é uma ação configurável: aparece em todo card com
+`pr_url` e copia `nome do card -> link do PR`. Uma ação antiga com o texto
+`{{pr}} -> {{pr_url}}`, salva nas settings, é ignorada para não repetir o item.
+
 ## Abrir o card e ações
 
 Clicar num card (no Kanban ou na lista) abre a nota dele numa aba dividida à
@@ -117,12 +121,12 @@ As ações do card ficam em dois lugares, com os mesmos itens:
 
 - **Menu do card:** o botão **⋯** no card, ou o botão direito sobre ele, abre o
   menu com **Abrir ao lado**, **Mover para…** (os outros estados), as ações de
-  copiar do estado, **Ativar neste projeto** e **Abrir PR**. Os mesmos itens
-  aparecem no menu **⋯** da própria nota e no explorador de arquivos.
+  copiar do estado, **Ativar neste projeto**, **Copiar nome e link do PR** e
+  **Abrir PR**. Os mesmos itens aparecem no menu **⋯** da própria nota e no explorador de arquivos.
 - **Barra no topo da nota:** toda nota de card (arquivo em `board/`) ganha uma
   faixa acima do conteúdo com o estado, as tarefas feitas, o aviso de validação
-  e os botões **Mover para…**, **Copiar comando**, **Ativar neste projeto** e
-  **Abrir PR**.
+  e os botões **Mover para…**, **Copiar comando**, **Ativar neste projeto**,
+  **Copiar nome e link do PR** e **Abrir PR**.
 
 O menu e a barra só aparecem com o dashboard aberto: é ele que lê o board e os
 projetos. Os demais dados do card (feature, tipo, datas, dependências) estão nas

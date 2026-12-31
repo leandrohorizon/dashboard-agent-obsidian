@@ -715,6 +715,7 @@ async function main() {
   check('menu oferece mover para os outros estados', otherLabels.every((label) => cardMenu.items.some((item) => item.title === label)), JSON.stringify(otherLabels));
   const copies = copyItems(cardMenu);
   equal('card sem PR só tem a ação de copiar do estado', copies.length, 1);
+  check('card sem PR não oferece copiar o PR', itemTitled(cardMenu, /^Copiar nome e link do PR$/) === undefined);
   copies[0]?.callback();
   await tick();
   equal('clipboard recebeu um texto', clipboard.length, 1);
@@ -757,6 +758,7 @@ async function main() {
     barCopyButton.click();
     equal('Copiar comando da barra abre o mesmo menu de cópia', copyItems(menus[menus.length - 1]).length, copies.length);
   }
+  check('barra de card sem PR não tem o botão de copiar o PR', bar !== null && bar.querySelector('.aob-copy-pr') === null);
   plugin.refreshNoteBars();
   equal('atualizar não duplica a barra', cardNote.view.containerEl.querySelectorAll('.aob-note-bar').length, 1);
   cardNote.detach();
@@ -1019,15 +1021,22 @@ async function main() {
       [...createdTile.querySelectorAll('.aob-badge.is-warning')].some((badge) => badge.textContent === 'status Done'),
     );
     check('tile do kanban é arrastável', createdTile.getAttribute('draggable') === 'true');
+    const originalActions = plugin.settings.actionsJson;
+    plugin.settings.actionsJson = JSON.stringify([
+      ...JSON.parse(originalActions),
+      { id: 'copy-pr', label: 'nome e link do PR', states: STATES, onlyWithPr: true, text: '{{pr}} -> {{pr_url}}' },
+    ]);
     const createdMenu = openTileMenu('card de teste do harness');
+    check('ação de PR salva nas settings não repete o item', !copyItems(createdMenu).some((item) => /PR/.test(item.title)));
     const openPr = itemTitled(createdMenu, /^Abrir PR/);
     check('menu do card com PR oferece abrir o PR', openPr !== undefined);
     if (openPr) equal('abrir PR mostra repo#número', openPr.title, 'Abrir PR (repo#1)');
-    const createdPrCopy = copyItems(createdMenu).find((item) => /PR/.test(item.title));
+    const createdPrCopy = itemTitled(createdMenu, /^Copiar nome e link do PR$/);
     check('card com PR mostra a ação de PR', createdPrCopy !== undefined);
     if (createdPrCopy) {
       createdPrCopy.callback();
       await tick();
+      equal('copiar o PR não manda colar no agente', notices[notices.length - 1], 'Copiado');
       equal(
         'usa o nome do card como título do PR',
         clipboard[clipboard.length - 1],
@@ -1039,6 +1048,13 @@ async function main() {
     const prLink = createdNote.view.containerEl.querySelector('.aob-note-bar a.aob-open-pr');
     check('barra da nota com PR mostra o link do PR', prLink !== null);
     if (prLink) equal('link do PR aponta para o pr_url do card', prLink.getAttribute('href'), 'https://github.com/org/repo/pull/1');
+    const prCopyButton = createdNote.view.containerEl.querySelector('.aob-note-bar .aob-copy-pr');
+    equal('barra da nota com PR tem o botão de copiar', prCopyButton?.textContent, 'Copiar nome e link do PR');
+    clipboard.length = 0;
+    prCopyButton?.click();
+    await tick();
+    equal('botão da barra copia o nome e o link do PR', clipboard.join(), 'card de teste do harness -> https://github.com/org/repo/pull/1');
+    plugin.settings.actionsJson = originalActions;
     createdNote.detach();
   }
 

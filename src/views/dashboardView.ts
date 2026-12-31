@@ -37,10 +37,12 @@ import {
   CLEAR_ACTIVE_CARD_BUTTON,
   COPIED_LABEL,
   COPY_MENU_BUTTON,
+  COPY_PR_LABEL,
   COPY_SECTION_HINT,
   MOVE_MENU_BUTTON,
   OPEN_BESIDE_LABEL,
   OPEN_PR_LABEL,
+  PR_COPIED_LABEL,
   activeCardPathKeptMessage,
   clearActiveCardDialog,
   copyButtonLabel,
@@ -82,7 +84,7 @@ import {
 } from '../shared/filters';
 import { isDivergent } from '../shared/status';
 import { highestSeverity, validateCard } from '../shared/validation';
-import { actionsForCard, substitutePlaceholders, type CopyAction } from '../shared/actions';
+import { actionsForCard, substitutePlaceholders, withoutPullRequestCopy, type CopyAction } from '../shared/actions';
 import {
   BOARD_FOLDER,
   cardByPath,
@@ -428,7 +430,7 @@ export class DashboardView extends ItemView {
   }
 
   private get actions(): CopyAction[] {
-    return parseActionSettings(this.host.settings.actionsJson).actions;
+    return withoutPullRequestCopy(parseActionSettings(this.host.settings.actionsJson).actions);
   }
 
   private render(): void {
@@ -1161,6 +1163,7 @@ export class DashboardView extends ItemView {
       copy.addEventListener('click', (event) => this.showMenu(event, (menu) => this.addCopyItems(menu, actions)));
     }
     if (actions.activation !== null) this.renderActivationButton(bar, card, actions.activation);
+    if (actions.prCopyText !== null) this.renderPullRequestCopy(bar, actions.prCopyText);
     if (actions.prUrl !== null) this.renderPullRequestLink(bar, actions.prUrl);
     return true;
   }
@@ -1199,6 +1202,10 @@ export class DashboardView extends ItemView {
         item.setTitle(ACTIVATE_BUTTON).setDisabled(!enabled).onClick(() => void this.activateFromActions(card)),
       );
     }
+    if (actions.prCopyText !== null) {
+      const text = actions.prCopyText;
+      menu.addItem((item) => item.setTitle(COPY_PR_LABEL).onClick(() => void this.copyText(text, PR_COPIED_LABEL)));
+    }
     if (actions.prUrl !== null) {
       const url = actions.prUrl;
       menu.addItem((item) => item.setTitle(`${OPEN_PR_LABEL} (${pullRequestLabel(url)})`).onClick(() => window.open(url, '_blank')));
@@ -1228,6 +1235,11 @@ export class DashboardView extends ItemView {
     button.addEventListener('click', () => void this.activateFromActions(card));
   }
 
+  private renderPullRequestCopy(parent: HTMLElement, text: string): void {
+    const button = parent.createEl('button', { cls: 'aob-button aob-copy-pr', text: COPY_PR_LABEL });
+    button.addEventListener('click', () => void this.copyText(text, PR_COPIED_LABEL));
+  }
+
   private renderPullRequestLink(parent: HTMLElement, url: string): void {
     const link = parent.createEl('a', { cls: 'aob-open-pr', text: `${OPEN_PR_LABEL} (${pullRequestLabel(url)})`, href: url });
     link.setAttribute('target', '_blank');
@@ -1242,6 +1254,7 @@ export class DashboardView extends ItemView {
   private cardActionsFor(card: BoardCard): CardActions {
     const prUrl = card.prUrl !== null && !card.prInvalid ? card.prUrl : null;
     return cardActions({
+      cardName: card.basename,
       state: card.state,
       hasRepo: card.repo !== null,
       activationBlocker: this.activationFor(card).blocker,
@@ -1544,10 +1557,10 @@ export class DashboardView extends ItemView {
     return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(filePath)}`;
   }
 
-  private async copyText(text: string): Promise<void> {
+  private async copyText(text: string, copiedLabel = COPIED_LABEL): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
-      new Notice(COPIED_LABEL, 4000);
+      new Notice(copiedLabel, 4000);
     } catch (error) {
       new Notice(`Não foi possível copiar: ${describeError(error)}\nTexto: ${text}`, 8000);
     }

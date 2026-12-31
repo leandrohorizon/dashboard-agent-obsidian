@@ -3,6 +3,8 @@ import type { CardState } from './types';
 
 export const COPIED_LABEL = 'Copiado — cole no agente';
 
+export const PR_COPIED_LABEL = 'Copiado';
+
 export const COPY_SECTION_HINT = 'Cada botão copia um texto pronto. Cole no seu agente para ele fazer o passo.';
 
 export interface DialogText {
@@ -56,6 +58,8 @@ export const COPY_MENU_BUTTON = 'Copiar comando';
 export const ACTIVATE_BUTTON = 'Ativar neste projeto';
 
 export const OPEN_PR_LABEL = 'Abrir PR';
+
+export const COPY_PR_LABEL = 'Copiar nome e link do PR';
 
 export const CARD_FILE_MISSING = 'O arquivo do card não está mais no vault.';
 

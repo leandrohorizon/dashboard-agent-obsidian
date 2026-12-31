@@ -27,6 +27,8 @@ export interface ActionSet {
   errors: string[];
 }
 
+const PULL_REQUEST_COPY_TEXT = '{{pr}} -> {{pr_url}}';
+
 const ID_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export function placeholdersIn(text: string): string[] {
@@ -123,6 +125,10 @@ export function validateActions(raw: unknown): ActionSet {
   });
 
   return { actions, errors };
+}
+
+export function withoutPullRequestCopy(actions: CopyAction[]): CopyAction[] {
+  return actions.filter((action) => action.text.trim() !== PULL_REQUEST_COPY_TEXT);
 }
 
 export function actionsForCard(
